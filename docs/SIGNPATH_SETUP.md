@@ -16,6 +16,8 @@ The foundation's [conditions](https://signpath.org/terms) require an OSI-approve
 
 ## Automated build and future signature
 
+Run **Release-Entwurf vorbereiten** manually on `main` under GitHub Actions to reuse the verification build and create an unsigned prerelease draft with the exact artifact ZIP, SHA-256 checksum and release notes. The maintainer reviews and publishes the draft manually after real-PC testing. Existing releases/tags are never overwritten. This does not submit a signing request.
+
 The existing GitHub Actions verification workflow now builds a framework-dependent Windows x64 candidate from the exact checkout, verifies the first-party PE metadata and uploads the publish directory as an Actions artifact. It includes the MIT license and privacy/code signing policy. Users need the .NET 10 Desktop Runtime (x64) for this candidate. This is a portable application, not an installer and not yet a signed release.
 
 After acceptance:
