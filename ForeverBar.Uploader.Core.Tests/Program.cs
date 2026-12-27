@@ -29,6 +29,41 @@ try
 }
 catch (InvalidDataException) { }
 
+// Discovery must prefer the actual addon, handle installation roots and custom paths,
+// never silently pick between equally valid clients, and honor cancellation.
+var discoveryRoot = Path.Combine(Path.GetTempPath(), "foreverbar-discovery-" + Guid.NewGuid());
+try
+{
+    var common = Path.Combine(discoveryRoot, "Blizzard", "World of Warcraft");
+    var client = Path.Combine(common, "_forever_");
+    var addon = Path.Combine(client, "Interface", "AddOns", "ForeverBar");
+    Directory.CreateDirectory(addon);
+    File.WriteAllText(Path.Combine(addon, "ForeverBar.toc"), "## Interface: 16001");
+    var retail = Path.Combine(discoveryRoot, "Games", "World of Warcraft");
+    Directory.CreateDirectory(Path.Combine(retail, "Data"));
+    File.WriteAllText(Path.Combine(retail, "Wow.exe"), "");
+    Check(InstallationDiscovery.IsValidSelection(common), "Game parent with one client is valid.");
+    Check(InstallationDiscovery.Find([retail], [discoveryRoot]).SequenceEqual([client]),
+        "Prefer ForeverBar and find common path on another drive.");
+    var secondClient = Path.Combine(common, "_other_");
+    var savedVars = Path.Combine(secondClient, "WTF", "Account", "sample", "SavedVariables");
+    Directory.CreateDirectory(savedVars);
+    File.WriteAllText(Path.Combine(savedVars, "ForeverBar.lua"), "ForeverBarUpload = {}");
+    var multiple = InstallationDiscovery.Find([common], [discoveryRoot]);
+    Check(multiple.Count == 2 && multiple.Contains(client) && multiple.Contains(secondClient), "Show multiple appropriate installations.");
+    Directory.Delete(common, true);
+    var custom = Path.Combine(discoveryRoot, "Custom", "Test", "My Client");
+    Directory.CreateDirectory(Path.Combine(custom, "Interface", "AddOns", "ForeverBar"));
+    File.WriteAllText(Path.Combine(custom, "Interface", "AddOns", "ForeverBar", "ForeverBar.toc"), "");
+    Check(InstallationDiscovery.Find([], [discoveryRoot]).SequenceEqual([custom]), "Bounded fallback finds a custom directory.");
+    Check(!InstallationDiscovery.IsValidSelection(Path.Combine(discoveryRoot, "missing")), "Missing saved path triggers discovery.");
+    using var cancelled = new CancellationTokenSource();
+    cancelled.Cancel();
+    try { InstallationDiscovery.Find([], [discoveryRoot], cancelled.Token); throw new Exception("Cancellation ignored."); }
+    catch (OperationCanceledException) { }
+}
+finally { if (Directory.Exists(discoveryRoot)) Directory.Delete(discoveryRoot, true); }
+
 var dir = Path.Combine(Path.GetTempPath(), "foreverbar-test-" + Guid.NewGuid());
 try
 {

@@ -2,17 +2,21 @@
 
 Eigenständiges Visual-Studio-Projekt (C#, .NET 10, Windows Forms). Benötigt Visual Studio mit .NET-Desktopentwicklung und dem .NET 10 SDK (Visual Studio 2026 oder kompatibel).
 
-**Status:** Entwicklungsstand 1.0.0. Die Anbindung von Addon und Website muss vor einem realen Upload bereitgestellt und getestet werden. Es gibt noch keinen veröffentlichten Installer.
+**Status:** Entwicklungsstand 1.1.0. Der erste reale Upload wurde erfolgreich bestätigt. Es gibt noch keinen veröffentlichten Installer.
 
 ## Start
 
 1. ForeverBar-Uploader.sln öffnen.
 2. ForeverBar.Uploader als Startprojekt auswählen und mit F5 starten.
-3. WoW Forever-Installationsordner auswählen. Unterstützt direkt den Ordner mit WTF sowie Installationswurzeln mit Spielunterordnern.
+3. Der WoW-Installationsordner wird beim Start automatisch gesucht, sofern kein gültiger gespeicherter Pfad vorhanden ist. Bei mehreren passenden Installationen wird eine Auswahl angeboten. Über **Automatisch suchen** bzw. **Auswählen…** kann der Pfad erneut ermittelt oder manuell gesetzt werden.
 4. Die freiwillige Datensammlung im ForeverBar-Addon einschalten; im Uploader den automatischen Datenupload separat erlauben.
 5. Nach einem normalen Logout oder /reload schreibt das Addon den Export auf die Festplatte. Der Uploader prüft alle 30 Sekunden, auch minimiert im Infobereich.
 
 Die Website muss die API v1 unter https://azeroth-forever.net/api/foreverbar/v1/upload bereitstellen und die bestehende Importberechtigung für die vorgesehenen Benutzer besitzen. Der Uploader sendet nur einen bereits erstellten AFD-Code je POST (AFD2, bei fehlender Client-Kompression AFD1). Er dekodiert weder AFD noch Lua und überträgt weder vollständige SavedVariables noch WoW-Konto-/Charakternamen. Keine Änderungen an Spiel oder Speicherdateien.
+
+## Ordnererkennung
+
+Die Suche prüft laufende WoW-Prozesse, Windows-Installationseinträge sowie typische Verzeichnisse auf lokalen Laufwerken. Ein installiertes ForeverBar-Addon (Manifest oder gesicherte Einstellungen) hat Vorrang vor einem generischen WoW-Client. Findet die schnelle Suche kein ForeverBar, durchsucht die Anwendung lokale Laufwerke begrenzt (maximal 8000 Ordner und fünf Ebenen); Systemordner und Verzeichnisverknüpfungen werden übersprungen. Es werden nur Pfade und Vorhandensein benötigter Dateien geprüft, keine Spiel- oder Charakterdaten übertragen. Ein gültiger gespeicherter Pfad bleibt beim Start unverändert.
 
 ## Zuverlässigkeit
 
@@ -21,7 +25,7 @@ Ausstehende Exportblöcke werden lokal unter %LOCALAPPDATA%/ForeverBarUploader/o
 ## Tests
 
 `dotnet build ForeverBar-Uploader.sln` und `dotnet run --project ForeverBar.Uploader.Core.Tests`.
-Die Tests nutzen simulierte HTTP-Antworten, niemals die Live-Datenbank. Ein echter Import nach /reload ist vor Veröffentlichung auf dem Testsystem zu prüfen.
+Die Tests nutzen simulierte HTTP-Antworten, niemals die Live-Datenbank. Die Ordnererkennung wird zusätzlich mit künstlichen Verzeichnisstrukturen geprüft. Die echte Windows-Oberfläche und die Ordnererkennung auf dem Spieler-PC sollten vor Veröffentlichung getestet werden.
 
 ## Verteilung
 
