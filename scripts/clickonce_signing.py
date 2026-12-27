@@ -160,7 +160,7 @@ def extract(archive, target):
         require(len(infos) <= 500 and sum(i.file_size for i in infos) <= 100 * 1024 * 1024, "Unexpected archive size")
         seen = set()
         for i in infos:
-            rel = i.filename
+            rel = i.orig_filename
             p = Path(rel)
             require(not p.is_absolute() and "\\" not in rel and ":" not in rel and all(part not in ("", ".", "..") and not part.endswith((".", " ")) for part in rel.rstrip("/").split("/"))
                     and (i.external_attr >> 16 & 0o170000) != 0o120000, "Unsafe ZIP entry")

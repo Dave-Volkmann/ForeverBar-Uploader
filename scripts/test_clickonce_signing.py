@@ -52,7 +52,9 @@ class SigningTests(unittest.TestCase):
         for i, name in enumerate(("../bad", "C:/bad", "/bad", r"folder\bad", "dir/../bad")):
             archive = self.root / f"{i}.zip"
             with zipfile.ZipFile(archive, "w") as package:
-                package.writestr(name, "bad")
+                entry = zipfile.ZipInfo("placeholder")
+                entry.filename = name  # Preserve raw ZIP name also on Windows.
+                package.writestr(entry, "bad")
             with self.assertRaises(ValueError):
                 extract(archive, self.root / f"out{i}")
         archive = self.root / "valid.zip"
