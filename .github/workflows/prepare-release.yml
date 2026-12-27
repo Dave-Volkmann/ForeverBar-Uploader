@@ -1,0 +1,75 @@
+name: Release-Entwurf vorbereiten
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prepare-uploader-release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/check-uploader.yml
+
+  draft:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Geprüftes Windows-ZIP übernehmen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
+          [[ "${ARTIFACT_DIGEST#sha256:}" =~ ^[0-9a-f]{64}$ ]]
+          mkdir -p dist
+          archive="dist/ForeverBar-Uploader-v$VERSION-win-x64-unsigned.zip"
+          # Download the exact archive from this run, not an earlier candidate.
+          curl --fail --silent --show-error --location \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
+            --output "$archive"
+          python3 scripts/prepare_release.py "$archive" "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$ARTIFACT_DIGEST"
+      - name: Release-Entwurf anlegen (unsigniert, keine Veröffentlichung)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$VERSION"
+          # Fail closed on API errors and do not replace existing releases/tags.
+          current_main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$current_main" != "$GITHUB_SHA" ]]; then
+            echo "::error::main was updated during the build. Start a new run."
+            exit 1
+          fi
+          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
+          if grep -Fxq "$tag" <<< "$releases" || grep -Fxq "$tag" <<< "$tags"; then
+            echo "::error::Release or tag $tag already exists; nothing was overwritten."
+            exit 1
+          fi
+          archive="dist/ForeverBar-Uploader-$tag-win-x64-unsigned.zip"
+          url="$(gh release create "$tag" "$archive" "$archive.sha256" \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
+            --title "ForeverBar Uploader $VERSION (unsignierte Testversion)" --notes-file dist/release-notes.md)"
+          printf '## Release-Entwurf vorbereitet\n\n[Entwurf prüfen und manuell veröffentlichen](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"

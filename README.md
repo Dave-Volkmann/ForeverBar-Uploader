@@ -39,7 +39,15 @@ Die Tests nutzen simulierte HTTP-Antworten, niemals die Live-Datenbank. Die Ordn
 
 ## Verteilung
 
-Noch kein veröffentlichter Installer und keine automatische Aktualisierung. GitHub Actions baut und testet einen **unsignierten Windows-x64-Entwicklungskandidaten** (benötigt .NET 10 Desktop Runtime x64). Er ist unter den Artefakten des jeweiligen Workflow-Laufs verfügbar. Ein Artefakt ist noch kein öffentliches GitHub-Release. Code-Signing und ClickOnce mit einem festen HTTPS-Veröffentlichungsort sind nach Genehmigung durch SignPath geplant; siehe [SignPath-Vorbereitung](docs/SIGNPATH_SETUP.md). Keine Windows-Sicherheitsmechanismen für Entwicklungskandidaten deaktivieren.
+Noch kein veröffentlichter Installer und keine automatische Aktualisierung. GitHub Actions baut und testet einen **unsignierten Windows-x64-Entwicklungskandidaten** (benötigt .NET 10 Desktop Runtime x64). Er ist unter den Artefakten des jeweiligen Workflow-Laufs verfügbar. Ein Artefakt ist noch kein öffentliches GitHub-Release.
+
+### Release vorbereiten
+
+1. Version in `Directory.Build.props` und den passenden Abschnitt in `CHANGELOG.md` aktualisieren (über einen Pull Request nach `main`).
+2. In [GitHub Actions](https://github.com/Dave-Volkmann/ForeverBar-Uploader/actions) **Release-Entwurf vorbereiten → Run workflow → main** starten. Der bestehende Windows-Build, die Tests und die Paketprüfung werden erneut ausgeführt.
+3. Unter [Releases](https://github.com/Dave-Volkmann/ForeverBar-Uploader/releases) den automatisch angelegten Entwurf mit ZIP, SHA-256 und Versionshinweisen prüfen. Erst **Publish release** macht ihn öffentlich. Die Action erstellt derzeit bewusst nur eine unsignierte Vorabversion. Bestehende Versionen werden nicht überschrieben.
+
+Code-Signing und ClickOnce mit einem festen HTTPS-Veröffentlichungsort sind nach Genehmigung durch SignPath geplant; siehe [SignPath-Vorbereitung](docs/SIGNPATH_SETUP.md). Keine Windows-Sicherheitsmechanismen für Entwicklungskandidaten deaktivieren.
 
 ## Deinstallation
 
