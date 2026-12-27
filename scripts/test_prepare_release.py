@@ -113,12 +113,35 @@ class DraftRefreshTests(unittest.TestCase):
 
     def test_refresh_description_only(self):
         update = draft_update(self.release, "1.1.0", self.current, self.source)
-        self.assertEqual(set(update), {"name", "body"})
+        self.assertEqual(set(update), {"tag_name", "target_commitish", "name", "body"})
+        self.assertEqual(update["tag_name"], "v1.1.0")
+        self.assertEqual(update["target_commitish"], self.commit)
         self.assertIn("Current change", update["body"])
         self.assertIn("Aktuelle Änderung", update["body"])
         self.assertIn(self.commit, update["body"])
         self.assertIn(self.digest, update["body"])
         self.assertIn("GitHub Actions run: 42", update["body"])
+
+    def test_recover_placeholder_tag(self):
+        self.release["tag_name"] = "untagged-995874d866abe1719ba1"
+        self.release["body"] = "## ForeverBar Uploader 1.1.0\n\n" + self.release["body"]
+        update = draft_update(self.release, "1.1.0", self.current, self.source)
+        self.assertEqual(update["tag_name"], "v1.1.0")
+        self.assertEqual(update["target_commitish"], self.commit)
+        self.assertNotIn("draft", update)
+        self.assertNotIn("prerelease", update)
+        self.assertNotIn("assets", update)
+
+    def test_placeholder_other_version_rejected(self):
+        self.release["tag_name"] = "untagged-995874d866abe1719ba1"
+        self.release["body"] = "## ForeverBar Uploader 9.0.0\n\n" + self.release["body"]
+        with self.assertRaisesRegex(ValueError, "does not identify"):
+            draft_update(self.release, "1.1.0", self.current, self.source)
+
+    def test_wrong_named_tag_rejected(self):
+        self.release["tag_name"] = "v9.0.0"
+        with self.assertRaisesRegex(ValueError, "unpublished"):
+            draft_update(self.release, "1.1.0", self.current, self.source)
 
     def test_published_release_rejected(self):
         self.release["draft"] = False

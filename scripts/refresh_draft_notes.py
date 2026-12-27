@@ -1,4 +1,4 @@
-"""Refresh an existing unsigned draft's text without touching its tag or assets."""
+"""Refresh an unsigned draft, preserving its intended tag, source and assets."""
 import json
 from pathlib import Path
 import re
@@ -9,7 +9,9 @@ from prepare_release import bilingual_changes, release_title, render_notes, vers
 
 
 def draft_build(release: dict, version: str) -> tuple[str, str, str]:
-    if release.get("tag_name") != f"v{version}" or not release.get("draft") or not release.get("prerelease"):
+    tag = release.get("tag_name") or ""
+    is_placeholder = re.fullmatch(r"untagged-[0-9a-f]{20}", tag) is not None
+    if (tag != f"v{version}" and not is_placeholder) or not release.get("draft") or not release.get("prerelease"):
         raise ValueError("Expected an existing unpublished prerelease draft")
     commit = release.get("target_commitish", "")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
@@ -24,6 +26,9 @@ def draft_build(release: dict, version: str) -> tuple[str, str, str]:
     if not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise ValueError("Missing or invalid ZIP digest")
     body = release.get("body") or ""
+    # A placeholder is accepted only when the body and original ZIP identify this version.
+    if is_placeholder and f"## ForeverBar Uploader {version}" not in body.splitlines():
+        raise ValueError("Placeholder draft does not identify the requested version")
     run_ids = re.findall(r"^- GitHub Actions run: ([0-9]+)[ \t]*$", body, re.MULTILINE)
     if len(run_ids) != 1 or f"`{commit}`" not in body or f"`{digest}`" not in body:
         raise ValueError("Existing draft build information does not match the release")
@@ -41,6 +46,10 @@ def draft_update(release: dict, version: str, current: str, source: str) -> dict
     if translated_german != original_german:
         raise ValueError("German changelog differs from the original build; refusing to attach new changes to old assets")
     return {
+        # GitHub can replace an omitted draft tag with its internal untagged-* ID.
+        # Send the verified version and original source explicitly; never retarget to main.
+        "tag_name": f"v{version}",
+        "target_commitish": commit,
         "name": release_title(version),
         "body": render_notes(current, version, commit, run_id, digest),
     }

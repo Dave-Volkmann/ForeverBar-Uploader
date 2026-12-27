@@ -67,9 +67,10 @@ jobs:
             echo "::error::main was updated during the build. Start a new run."
             exit 1
           fi
-          releases="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name')"
+          releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -r --arg zip "ForeverBar-Uploader-$tag-win-x64-unsigned.zip" --arg tag "$tag" '.[][] | select(.tag_name == $tag or any(.assets[]?; .name == $zip)) | .id')"
           tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
-          if grep -Fxq "$tag" <<< "$releases" || grep -Fxq "$tag" <<< "$tags"; then
+          if [[ -n "$releases" ]] || grep -Fxq "$tag" <<< "$tags"; then
             echo "::error::Release or tag $tag already exists; nothing was overwritten."
             exit 1
           fi
@@ -99,14 +100,38 @@ jobs:
           version="$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("Directory.Build.props").findtext("./PropertyGroup/Version"))')"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           mkdir -p dist
+          tag="v$version"
+          zip="ForeverBar-Uploader-$tag-win-x64-unsigned.zip"
+          # Include a placeholder draft only when its assets identify this exact version.
+          # Fail on ambiguous matches, published releases or an already existing git tag.
+          echo "Locate draft for $tag"
           gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -e --arg tag "v$version" '[.[][] | select(.tag_name == $tag)] | if length == 1 and .[0].draft == true and .[0].prerelease == true then .[0] else error("Expected one unpublished prerelease draft") end' > dist/draft.json
+            jq -e --arg tag "$tag" --arg zip "$zip" '[.[][] | select(.tag_name == $tag or any(.assets[]?; .name == $zip))] | if length == 1 and .[0].draft == true and .[0].prerelease == true then .[0] else error("Expected one unpublished prerelease draft for this version") end' > dist/draft.json
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
+          if grep -Fxq "$tag" <<< "$tags"; then
+            echo "::error::Existing git tag $tag; refusing to alter the draft."
+            exit 1
+          fi
+          echo "Validate original commit, ZIP digest and changelog"
           python3 scripts/refresh_draft_notes.py dist/draft.json "$version" dist/update.json
           id="$(jq -er '.id | select(type == "number")' dist/draft.json)"
           # Recheck that the release and its assets have not changed.
           gh api "repos/$GITHUB_REPOSITORY/releases/$id" > dist/current-draft.json
-          jq -e --slurpfile original dist/draft.json '.draft == true and .prerelease == true and .tag_name == $original[0].tag_name and .target_commitish == $original[0].target_commitish and .body == $original[0].body and .name == $original[0].name and ([.assets[] | {id,name,size,digest}] | sort_by(.id)) == ([$original[0].assets[] | {id,name,size,digest}] | sort_by(.id))' dist/current-draft.json > /dev/null
-          # Request only name and body. Never touch the tag, target, assets or publication state.
-          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" --input dist/update.json > dist/updated-draft.json
-          jq -e --slurpfile update dist/update.json --slurpfile original dist/draft.json '.draft == true and .prerelease == true and .tag_name == $original[0].tag_name and .target_commitish == $original[0].target_commitish and .name == $update[0].name and .body == $update[0].body and ([.assets[] | {id,name,size,digest}] | sort_by(.id)) == ([$original[0].assets[] | {id,name,size,digest}] | sort_by(.id))' dist/updated-draft.json > /dev/null
+          if ! jq -e --slurpfile original dist/draft.json '.draft == true and .prerelease == true and .tag_name == $original[0].tag_name and .target_commitish == $original[0].target_commitish and .body == $original[0].body and .name == $original[0].name and ([.assets[] | {id,name,size,digest}] | sort_by(.id)) == ([$original[0].assets[] | {id,name,size,digest}] | sort_by(.id))' dist/current-draft.json > /dev/null; then
+            echo "::error::The draft changed during preparation; no update sent. Run again."
+            exit 1
+          fi
+          # Include the intended tag and exact original target; omission can reset a draft tag.
+          # Never publish, upload/delete assets, create a git tag or choose a newer target.
+          echo "Update draft $id (tag: $tag; target: $(jq -r '.target_commitish' dist/update.json))"
+          if ! gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" --input dist/update.json > dist/patch-response.json; then
+            echo "::error::GitHub rejected the draft update. Edit the existing draft in GitHub and select $tag at its original source commit; do not create a replacement release or retarget to main."
+            exit 1
+          fi
+          # Verify stored state by ID, not only the PATCH response.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" > dist/updated-draft.json
+          if ! jq -e --slurpfile update dist/update.json --slurpfile original dist/draft.json '.draft == true and .prerelease == true and .tag_name == $update[0].tag_name and .target_commitish == $original[0].target_commitish and .name == $update[0].name and .body == $update[0].body and ([.assets[] | {id,name,size,digest}] | sort_by(.id)) == ([$original[0].assets[] | {id,name,size,digest}] | sort_by(.id))' dist/updated-draft.json > /dev/null; then
+            echo "::error::Draft update returned unexpected state (tag: $(jq -r '.tag_name' dist/updated-draft.json); target: $(jq -r '.target_commitish' dist/updated-draft.json); draft: $(jq -r '.draft' dist/updated-draft.json)). Check the existing release before publishing."
+            exit 1
+          fi
           printf '## Draft notes updated / Entwurfstext aktualisiert\n\n[Review draft / Entwurf prüfen](%s)\n' "$(jq -r '.html_url' dist/updated-draft.json)" >> "$GITHUB_STEP_SUMMARY"
