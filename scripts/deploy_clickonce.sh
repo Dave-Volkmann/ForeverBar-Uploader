@@ -4,7 +4,7 @@ set -euo pipefail
 
 directory="$1"
 version="$2"
-root='/home/www/STRATO-apps/drupal_01/app/downloads/foreverbar-uploader'
+root='/home/www/STRATO-apps/drupal_01/app/clickonce/foreverbar-uploader'
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 [[ "$GITHUB_RUN_ID" =~ ^[0-9]+$ && "$GITHUB_RUN_ATTEMPT" =~ ^[0-9]+$ ]]
 [[ "$STRATO_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]

@@ -16,7 +16,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  CLICKONCE_URL: https://azeroth-forever.net/downloads/foreverbar-uploader/
+  CLICKONCE_URL: https://azeroth-forever.net/clickonce/foreverbar-uploader/
 
 jobs:
   build:

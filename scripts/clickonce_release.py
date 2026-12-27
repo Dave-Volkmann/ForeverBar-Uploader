@@ -9,7 +9,7 @@ import xml.etree.ElementTree as ET
 from verify_clickonce import verify
 from prepare_release import bilingual_changes
 
-URL = "https://azeroth-forever.net/downloads/foreverbar-uploader/"
+URL = "https://azeroth-forever.net/clickonce/foreverbar-uploader/"
 SETUP_NAME = "ForeverBar-Uploader-Setup.exe"
 DEPLOYMENT = "ForeverBar.Uploader.application"
 

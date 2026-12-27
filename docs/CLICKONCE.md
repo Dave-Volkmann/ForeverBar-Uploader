@@ -2,7 +2,7 @@
 
 ## Status
 
-The Windows x64 ClickOnce profile is prepared for Visual Studio and full Visual Studio MSBuild. **This is an unsigned development candidate**, not a released installer. Local builds default to the reserved address `https://example.invalid/foreverbar-uploader/`. CI and the release workflow build with the intended permanent location `https://azeroth-forever.net/downloads/foreverbar-uploader/`; unsigned builds never upload anything to that server or create public releases. The current portable ZIP remains a legacy download.
+The Windows x64 ClickOnce profile is prepared for Visual Studio and full Visual Studio MSBuild. **This is an unsigned development candidate**, not a released installer. Local builds default to the reserved address `https://example.invalid/foreverbar-uploader/`. CI and the release workflow build with the intended permanent location `https://azeroth-forever.net/clickonce/foreverbar-uploader/`; unsigned builds never upload anything to that server or create public releases. The current portable ZIP remains a legacy download.
 
 ## Build locally
 
@@ -47,14 +47,14 @@ Use the official SignPath GitHub integration; submit this run's exact unsigned w
 | Secret | STRATO_SSH_KEY | Dedicated deployment private key |
 | Secret | STRATO_KNOWN_HOSTS | Host key from a trusted source; strict SSH checking |
 
-Configure a dedicated SSH key with the minimum permissions supported by the host. The server target is `/home/www/STRATO-apps/drupal_01/app/downloads/foreverbar-uploader`, corresponding to the permanent HTTPS install/update URL. The workflow never changes the Drupal code or deletes earlier release directories. Confirm the directory, permission boundaries and Apache configuration with the hosting provider. If the host's .htaccess permissions or existing rules prevent correct MIME types or access to .deploy files, correct them in the dedicated static directory before going live. Do not replace Drupal's root .htaccess.
+Configure a dedicated SSH key with the minimum permissions supported by the host. The server target is `/home/www/STRATO-apps/drupal_01/app/clickonce/foreverbar-uploader`, corresponding to the permanent HTTPS install/update URL. The dedicated /clickonce/ path avoids creating a physical /downloads directory that could shadow an existing Drupal route or alias. The workflow never changes the Drupal code or deletes earlier release directories. Confirm the directory, permission boundaries and Apache configuration with the hosting provider. If the host's .htaccess permissions or existing rules prevent correct MIME types or access to .deploy files, correct them in the dedicated static directory before going live. Do not replace Drupal's root .htaccess.
 
 ### Production flow
 
 1. A manual main-only run builds, tests, stages and submits the exact unsigned artifact to SignPath. It waits for the owner's manual approval and verifies the returned signed bytes.
 2. With the production environment approved, the deployment checks the existing server version and refuses overwrites/downgrades. It uploads only the new version directory, verifies every referenced payload over HTTPS (MIME and SHA-256), then activates setup.exe and the root deployment manifest last. If the final HTTP verification fails, the workflow restores the previous entry files and keeps the new versioned payload for inspection.
 3. Only after successful live verification does GitHub create a draft with **ForeverBar-Uploader-Setup.exe** as the sole uploaded release asset and its checksum in the English/German notes. GitHub's automatic source archives remain. Clients may see the new version as soon as the production manifest is activated, even while the draft is unpublished; approve the production environment only when ready.
-4. Confirm the release tag targets the exact built commit, test installation and publish the draft manually. The website can link directly to `https://azeroth-forever.net/downloads/foreverbar-uploader/setup.exe` after verification.
+4. Confirm the release tag targets the exact built commit, test installation and publish the draft manually. The website can link directly to `https://azeroth-forever.net/clickonce/foreverbar-uploader/setup.exe` after verification.
 
 Never edit signed manifests or files. If a failure leaves an unused version directory, inspect it; do not overwrite or delete it automatically. If deployment succeeds but draft creation fails, use the same verified signed artifact and commit to create the missing draft after confirming HTTPS checks, or choose a new version. Do not sign and overwrite the same version. Both signing and deployment require configuration which is not yet available; the initial production run has not been tested.
 
