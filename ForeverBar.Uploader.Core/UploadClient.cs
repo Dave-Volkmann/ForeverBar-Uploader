@@ -6,7 +6,7 @@ using System.Text.Json;
 namespace ForeverBar.Uploader.Core;
 
 public enum UploadOutcome { Accepted, Rejected, Retry }
-public sealed record UploadResult(UploadOutcome Outcome, string Message, TimeSpan? RetryAfter = null);
+public sealed record UploadResult(UploadOutcome Outcome, string Message, TimeSpan? RetryAfter = null, UploadReceipt? Receipt = null);
 
 public sealed class UploadClient(HttpClient client, Uri endpoint)
 {
@@ -50,7 +50,7 @@ public sealed class UploadClient(HttpClient client, Uri endpoint)
                 root.TryGetProperty("accepted", out var accepted) && accepted.ValueKind == JsonValueKind.True &&
                 root.TryGetProperty("sha256", out var sha) && sha.ValueKind == JsonValueKind.String &&
                 string.Equals(sha.GetString(), ExportQueue.Hash(code), StringComparison.OrdinalIgnoreCase))
-                return new(UploadOutcome.Accepted, "Import bestätigt.");
+                return new(UploadOutcome.Accepted, "Import bestätigt.", Receipt: UploadReceipt.FromResponse(root));
         }
         catch (JsonException) { }
         return new(UploadOutcome.Retry, "Keine passende Importbestätigung.");

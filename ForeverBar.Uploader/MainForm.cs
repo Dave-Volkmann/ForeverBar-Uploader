@@ -7,22 +7,33 @@ internal sealed class MainForm : Form
 {
     private static readonly Uri Endpoint = new("https://azeroth-forever.net/api/foreverbar/v1/upload");
     private readonly TextBox _path = new() { ReadOnly = true, Dock = DockStyle.Fill };
+    private readonly Button _search = new() { Text = "Automatisch suchen", AutoSize = true };
     private readonly Button _browse = new() { Text = "Auswählen…", AutoSize = true };
     private readonly Button _sync = new() { Text = "Jetzt synchronisieren", AutoSize = true };
     private readonly Button _retry = new() { Text = "Abgelehnte erneut versuchen", AutoSize = true };
     private readonly CheckBox _enabled = new() { Text = "Automatischen Datenupload erlauben", AutoSize = true };
     private readonly CheckBox _startup = new() { Text = "Mit Windows starten", AutoSize = true };
-    private readonly Label _status = new() { AutoSize = true, Text = "Initialisierung…" };
-    private readonly Label _counts = new() { AutoSize = true };
-    private readonly Label _last = new() { AutoSize = true };
+    private readonly Label _status = UploaderTheme.Label("Initialisierung…", UploaderTheme.Bright);
+    private readonly Label _pending = UploaderTheme.Label("0", UploaderTheme.Gold, 18, FontStyle.Bold);
+    private readonly Label _confirmed = UploaderTheme.Label("0", UploaderTheme.Green, 18, FontStyle.Bold);
+    private readonly Label _rejected = UploaderTheme.Label("0", UploaderTheme.Amber, 18, FontStyle.Bold);
+    private readonly Label _last = UploaderTheme.Label("", UploaderTheme.Muted, 9);
+    private readonly Label _cleanupNote = UploaderTheme.Label("Daten werden nach Ausloggen, Spielende oder /reload verfügbar.", UploaderTheme.Muted, 9);
+    private readonly Label _receiptState = UploaderTheme.Label("", UploaderTheme.Green, 10, FontStyle.Bold);
+    private readonly Label _submittedLeft = UploaderTheme.Label("", UploaderTheme.Bright);
+    private readonly Label _submittedRight = UploaderTheme.Label("", UploaderTheme.Bright);
+    private readonly Label _dbChanges = UploaderTheme.Label("", UploaderTheme.Bright);
+    private readonly Button _history = new() { Text = "Upload-Verlauf…", AutoSize = true };
+    private readonly Icon _brandIcon = UploaderTheme.LoadIcon();
+    private readonly Image _brandLogo = UploaderTheme.LoadLogo();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 30_000 };
     private readonly NotifyIcon _tray;
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromMinutes(2) };
     private readonly ExportQueue _queue = new(Path.Combine(Settings.DataDirectory, "outbox"));
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Modified, long Length)> _seen = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Modified, long Length, IReadOnlyList<SavedUploadBatch> Batches)> _seen = new(StringComparer.OrdinalIgnoreCase);
     private Settings _settings = Settings.Load();
-    private CancellationTokenSource? _cycle;
+    private CancellationTokenSource? _cycle, _discovery;
     private DateTimeOffset _nextAttempt;
     private bool _closing, _initializing = true;
 
@@ -30,58 +41,36 @@ internal sealed class MainForm : Form
     {
         Text = "ForeverBar Uploader";
         StartPosition = FormStartPosition.CenterScreen;
-        ClientSize = new Size(600, 370);
-        MinimumSize = new Size(570, 405);
+        AutoScaleDimensions = new SizeF(96, 96);
         AutoScaleMode = AutoScaleMode.Dpi;
         Font = new Font("Segoe UI", 10);
+        BackColor = UploaderTheme.Background;
+        ForeColor = UploaderTheme.Bright;
+        Icon = _brandIcon;
+        ClientSize = new Size(780, 788);
+        MinimumSize = SizeFromClientSize(new Size(740, 788));
+        HandleCreated += (_, _) => UploaderTheme.DarkTitleBar(this);
+        BuildLayout();
 
-        var heading = new Label { Text = "ForeverBar Uploader", Font = new Font(Font.FontFamily, 19, FontStyle.Bold), AutoSize = true };
-        var intro = new Label {
-            Text = "Überträgt gespeicherte ForeverBar-Exportblöcke an Azeroth Forever.\n" +
-                   "Keine Zugangsdaten, keine Spielsteuerung und keine vollständigen Speicherdateien.",
-            AutoSize = true
-        };
-        var pathRow = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Fill, AutoSize = true };
-        pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        pathRow.Controls.Add(_path, 0, 0);
-        pathRow.Controls.Add(_browse, 1, 0);
-        var actions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill };
-        actions.Controls.AddRange([_sync, _retry]);
-        var layout = new TableLayoutPanel {
-            Dock = DockStyle.Fill, ColumnCount = 1, Padding = new Padding(18),
-            AutoScroll = true
-        };
-        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        foreach (var control in new Control[] {
-            heading, intro, new Label { Text = "WoW-Installationsordner", AutoSize = true },
-            pathRow, _enabled, _startup, actions, _status, _counts, _last,
-            new Label { Text = "Daten werden nach Ausloggen, Spielende oder /reload verfügbar.", AutoSize = true }
-        })
-        {
-            control.Margin = new Padding(3, 5, 3, 3);
-            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            layout.Controls.Add(control);
-        }
-        Controls.Add(layout);
-
-        var menu = new ContextMenuStrip();
+        var menu = new ContextMenuStrip { BackColor = UploaderTheme.Panel, ForeColor = UploaderTheme.Bright };
         menu.Items.Add("Öffnen", null, (_, _) => ShowWindow());
         menu.Items.Add("Jetzt synchronisieren", null, async (_, _) => await SyncAsync());
         menu.Items.Add("Beenden", null, (_, _) => { _closing = true; Close(); });
-        _tray = new NotifyIcon { Text = "ForeverBar Uploader", Icon = SystemIcons.Application, ContextMenuStrip = menu, Visible = true };
+        _tray = new NotifyIcon { Text = "ForeverBar Uploader", Icon = _brandIcon, ContextMenuStrip = menu, Visible = true };
         _tray.DoubleClick += (_, _) => ShowWindow();
 
         _path.Text = _settings.WowPath;
         _enabled.Checked = _settings.Enabled;
         _startup.Checked = IsStartupEnabled();
         _initializing = false;
+        _search.Click += async (_, _) => await DiscoverAsync(false);
         _browse.Click += (_, _) => ChooseFolder();
         _enabled.CheckedChanged += (_, _) => ChangeConsent();
         _startup.CheckedChanged += (_, _) => ChangeStartup();
+        _history.Click += (_, _) => ShowHistory();
         _sync.Click += async (_, _) => await SyncAsync();
         _retry.Click += async (_, _) => {
-            if (_cycle is not null) return;
+            if (_cycle is not null || _discovery is not null) return;
             try { _queue.RetryRejected(); }
             catch (IOException) { _status.Text = "Warteschlange derzeit nicht verfügbar."; return; }
             await SyncAsync();
@@ -90,36 +79,331 @@ internal sealed class MainForm : Form
         Shown += async (_, _) => {
             _timer.Start();
             if (Environment.GetCommandLineArgs().Contains("--tray") && _settings.Enabled) Hide();
-            await SyncAsync();
+            await DiscoverAsync(true);
         };
         FormClosing += (_, e) => {
             if (!_closing && e.CloseReason == CloseReason.UserClosing && _settings.Enabled)
             { e.Cancel = true; Hide(); return; }
             _closing = true;
-            _timer.Stop(); _cycle?.Cancel(); _tray.Visible = false;
+            _timer.Stop(); _cycle?.Cancel(); _discovery?.Cancel(); _tray.Visible = false;
         };
-        FormClosed += (_, _) => { _timer.Dispose(); _tray.Dispose(); menu.Dispose(); _http.Dispose(); };
+        FormClosed += (_, _) => { _timer.Dispose(); _tray.Dispose(); menu.Dispose(); _http.Dispose(); _brandLogo.Dispose(); _brandIcon.Dispose(); };
         Resize += (_, _) => { if (WindowState == FormWindowState.Minimized && _settings.Enabled) Hide(); };
         RefreshCounts();
     }
 
+    private void BuildLayout()
+    {
+        var t = UploaderTheme.Table(1, UploaderTheme.Background);
+        t.Padding = new Padding(18);
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 170));
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 172));
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 232));
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+
+        var header = UploaderTheme.Table(2, UploaderTheme.Background);
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 90));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        var logo = new PictureBox { Image = _brandLogo, SizeMode = PictureBoxSizeMode.Zoom,
+            Dock = DockStyle.Fill, Margin = new Padding(0, 0, 12, 12), AccessibleName = "ForeverBar Logo" };
+        header.Controls.Add(logo, 0, 0);
+        var heading = UploaderTheme.Table(1, UploaderTheme.Background);
+        heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
+        heading.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        heading.Controls.Add(UploaderTheme.Label("ForeverBar Uploader", UploaderTheme.Gold, 22, FontStyle.Bold), 0, 0);
+        var intro = UploaderTheme.Label("Überträgt gespeicherte ForeverBar-Exportblöcke an Azeroth Forever.", UploaderTheme.Muted, 10);
+        intro.AutoSize = false; intro.Dock = DockStyle.Fill;
+        heading.Controls.Add(intro, 0, 1);
+        header.Controls.Add(heading, 1, 0);
+        t.Controls.Add(header, 0, 0);
+
+        var setupCard = new UploaderTheme.Card();
+        var setup = UploaderTheme.Table(1, UploaderTheme.Panel);
+        foreach (var height in new[] { 23, 40, 31, 31 }) setup.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        setup.Controls.Add(UploaderTheme.Label("WoW-Installationsordner", UploaderTheme.Gold, 11, FontStyle.Bold), 0, 0);
+        var pathRow = UploaderTheme.Table(3, UploaderTheme.Panel);
+        pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        pathRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _path.BackColor = UploaderTheme.Input;
+        _path.ForeColor = UploaderTheme.Bright;
+        _path.BorderStyle = BorderStyle.FixedSingle;
+        _path.Margin = new Padding(0, 7, 7, 0);
+        _path.AccessibleName = "WoW-Installationsordner";
+        UploaderTheme.StyleButton(_search); UploaderTheme.StyleButton(_browse);
+        _search.Margin = new Padding(0, 2, 6, 2); _browse.Margin = new Padding(0, 2, 0, 2);
+        pathRow.Controls.Add(_path, 0, 0);
+        pathRow.Controls.Add(_search, 1, 0);
+        pathRow.Controls.Add(_browse, 2, 0);
+        setup.Controls.Add(pathRow, 0, 1);
+        UploaderTheme.StyleCheck(_enabled); UploaderTheme.StyleCheck(_startup);
+        setup.Controls.Add(_enabled, 0, 2);
+        setup.Controls.Add(_startup, 0, 3);
+        setupCard.Controls.Add(setup);
+        t.Controls.Add(setupCard, 0, 1);
+
+        var statusCard = new UploaderTheme.Card();
+        var statusTable = UploaderTheme.Table(1, UploaderTheme.Panel);
+        foreach (var height in new[] { 20, 32, 56, 22 }) statusTable.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        statusTable.Controls.Add(UploaderTheme.Label("Upload-Status", UploaderTheme.Gold, 11, FontStyle.Bold), 0, 0);
+        _status.AutoSize = false; _status.Dock = DockStyle.Fill;
+        _status.TextAlign = ContentAlignment.MiddleLeft;
+        _status.TextChanged += (_, _) =>
+        {
+            _status.ForeColor = (_status.Text.StartsWith("Keine ausstehenden", StringComparison.Ordinal) ||
+                _status.Text.StartsWith("Upload erfolgreich", StringComparison.Ordinal))
+                ? UploaderTheme.Green : _status.Text.StartsWith("Pausiert", StringComparison.Ordinal) ||
+                _status.Text.StartsWith("Momentan", StringComparison.Ordinal) ||
+                _status.Text.StartsWith("Einige", StringComparison.Ordinal) ||
+                _status.Text.StartsWith("Upload nicht", StringComparison.Ordinal) ||
+                _status.Text.StartsWith("Warte auf", StringComparison.Ordinal) ? UploaderTheme.Amber : UploaderTheme.Bright;
+        };
+        statusTable.Controls.Add(_status, 0, 1);
+        var meters = UploaderTheme.Table(3, UploaderTheme.Panel);
+        meters.RowCount = 2;
+        meters.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+        meters.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
+        for (var i = 0; i < 3; i++) meters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
+        void AddMeter(int column, string title, Label value)
+        {
+            value.AutoSize = false; value.Dock = DockStyle.Fill;
+            value.TextAlign = ContentAlignment.MiddleLeft;
+            meters.Controls.Add(UploaderTheme.Label(title, UploaderTheme.Muted, 9), column, 0);
+            meters.Controls.Add(value, column, 1);
+        }
+        AddMeter(0, "Wartend", _pending); AddMeter(1, "Bestätigt", _confirmed); AddMeter(2, "Abgelehnt", _rejected);
+        statusTable.Controls.Add(meters, 0, 2);
+        statusTable.Controls.Add(_last, 0, 3);
+        statusCard.Controls.Add(statusTable);
+        t.Controls.Add(statusCard, 0, 2);
+        t.Controls.Add(BuildReceiptCard(), 0, 3);
+
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty, BackColor = UploaderTheme.Background };
+        UploaderTheme.StyleButton(_sync, true); UploaderTheme.StyleButton(_retry);
+        _sync.Margin = new Padding(0, 3, 10, 0); _retry.Margin = new Padding(0, 3, 0, 0);
+        actions.Controls.AddRange([_sync, _retry]);
+        t.Controls.Add(actions, 0, 4);
+        _cleanupNote.AutoSize = false; _cleanupNote.Dock = DockStyle.Fill;
+        _cleanupNote.TextAlign = ContentAlignment.MiddleLeft;
+        t.Controls.Add(_cleanupNote, 0, 5);
+        Controls.Add(t);
+    }
+
+    private Control BuildReceiptCard()
+    {
+        var card = new UploaderTheme.Card();
+        var layout = UploaderTheme.Table(3, UploaderTheme.Panel);
+        layout.RowCount = 4;
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        foreach (var height in new[] { 36, 27, 24, 108 })
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        var title = UploaderTheme.Label("Details zum letzten Exportblock", UploaderTheme.Gold, 11, FontStyle.Bold);
+        layout.Controls.Add(title, 0, 0); layout.SetColumnSpan(title, 2);
+        UploaderTheme.StyleButton(_history);
+        _history.Anchor = AnchorStyles.Right;
+        _history.Margin = Padding.Empty;
+        layout.Controls.Add(_history, 2, 0);
+        _receiptState.AutoSize = false; _receiptState.Dock = DockStyle.Fill;
+        _receiptState.TextAlign = ContentAlignment.MiddleLeft;
+        layout.Controls.Add(_receiptState, 0, 1); layout.SetColumnSpan(_receiptState, 3);
+        var submittedTitle = UploaderTheme.Label("Übermittelte Beobachtungen", UploaderTheme.Gold, 10, FontStyle.Bold);
+        layout.Controls.Add(submittedTitle, 0, 2); layout.SetColumnSpan(submittedTitle, 2);
+        layout.Controls.Add(UploaderTheme.Label("Änderungen in der Datenbank", UploaderTheme.Gold, 10, FontStyle.Bold), 2, 2);
+        foreach (var label in new[] { _submittedLeft, _submittedRight, _dbChanges })
+        {
+            label.AutoSize = false; label.Dock = DockStyle.Fill;
+            label.TextAlign = ContentAlignment.TopLeft;
+        }
+        layout.Controls.Add(_submittedLeft, 0, 3);
+        layout.Controls.Add(_submittedRight, 1, 3);
+        layout.Controls.Add(_dbChanges, 2, 3);
+        card.Controls.Add(layout);
+        return card;
+    }
+
+    private static string ReceiptState(UploadReceipt receipt) => receipt.Duplicate == true
+        ? "Bereits verarbeitet – Upload bestätigt."
+        : "Upload erfolgreich bestätigt.";
+
+    private static string[] SubmittedLines(UploadSummary summary)
+    {
+        var s = summary.Submitted;
+        return new[] { (s.Quests, "Quests"), (s.Items, "Gegenstände"), (s.Npcs, "NPCs und Gegner"),
+            (s.Instances, "Instanzen"), (s.Flights, "Flugbeobachtungen"), (s.Stops, "Haltestellenvorschläge"),
+            (s.Travel, "Reisebeobachtungen"), (s.MerchantOffers, "Händlerangebote") }
+            .Where(item => item.Item1 > 0).Select(item => $"{item.Item1:N0} {item.Item2}").ToArray();
+    }
+
+    private static string ChangeText(UploadReceipt receipt)
+    {
+        if (receipt.Summary is not { } summary) return "Keine Statistik verfügbar.";
+        if (receipt.Duplicate == true) return "Bereits importiert.\r\nKeine neuen Änderungen.";
+        var c = summary.Changes;
+        var lines = new[] { (c.Created, "neue Einträge"), (c.Enriched, "ergänzte Einträge"),
+            (c.NewStops, "neue Haltestellenvorschläge (ungeprüft)"), (c.NewTravel, "neue Reisebeobachtungen"),
+            (c.NewFlights, "neue Flugbeobachtungen") }
+            .Where(item => item.Item1 > 0).Select(item => $"{item.Item1:N0} {item.Item2}").ToArray();
+        return lines.Length > 0 ? string.Join(Environment.NewLine, lines) : "Keine neuen oder ergänzten Einträge.";
+    }
+
+    private void RefreshReceipt(UploadReceipt? receipt)
+    {
+        _history.Enabled = receipt is not null;
+        _receiptState.ForeColor = receipt is null ? UploaderTheme.Muted : UploaderTheme.Green;
+        _receiptState.Text = receipt is null ? "Noch kein Upload bestätigt." : ReceiptState(receipt);
+        _submittedRight.Text = "";
+        if (receipt?.Summary is not { } summary)
+        {
+            _submittedLeft.Text = receipt is null ? "–" : "Keine Statistik verfügbar.";
+            _dbChanges.Text = receipt is null ? "–" : "Keine Statistik verfügbar.";
+            return;
+        }
+        var lines = SubmittedLines(summary);
+        var split = (lines.Length + 1) / 2;
+        _submittedLeft.Text = lines.Length == 0 ? "Keine Beobachtungen." : string.Join(Environment.NewLine, lines.Take(split));
+        _submittedRight.Text = string.Join(Environment.NewLine, lines.Skip(split));
+        _dbChanges.Text = ChangeText(receipt);
+    }
+
+    private void ShowHistory()
+    {
+        IReadOnlyList<UploadReceipt> receipts;
+        try { receipts = _queue.ConfirmedUploads(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { _status.Text = "Upload-Verlauf derzeit nicht verfügbar."; return; }
+        using var dialog = new Form { Text = "Upload-Verlauf – letzte 100 Bestätigungen",
+            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(660, 540),
+            MinimumSize = new Size(540, 450), BackColor = UploaderTheme.Background,
+            ForeColor = UploaderTheme.Bright, Icon = _brandIcon, Font = Font, MinimizeBox = false };
+        dialog.HandleCreated += (_, _) => UploaderTheme.DarkTitleBar(dialog);
+        var layout = UploaderTheme.Table(1, UploaderTheme.Background);
+        layout.Padding = new Padding(15);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 130));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        layout.Controls.Add(UploaderTheme.Label("Bestätigte Exportblöcke", UploaderTheme.Gold, 11, FontStyle.Bold), 0, 0);
+        var list = new ListBox { Dock = DockStyle.Fill, BackColor = UploaderTheme.Input,
+            ForeColor = UploaderTheme.Bright, IntegralHeight = false, AccessibleName = "Bestätigte Exportblöcke" };
+        foreach (var receipt in receipts)
+            list.Items.Add($"{receipt.ConfirmedAt.ToLocalTime():g} – {(receipt.Duplicate == true ? "Bereits verarbeitet" : "Bestätigt")}");
+        var details = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical, BackColor = UploaderTheme.Panel, ForeColor = UploaderTheme.Bright,
+            BorderStyle = BorderStyle.FixedSingle, AccessibleName = "Importstatistik" };
+        list.SelectedIndexChanged += (_, _) =>
+        {
+            if (list.SelectedIndex < 0) return;
+            var receipt = receipts[list.SelectedIndex];
+            string[] submitted = receipt.Summary is { } summary ? SubmittedLines(summary) : ["Keine Statistik verfügbar."];
+            details.Text = ReceiptState(receipt) + "\r\n\r\nÜbermittelte Beobachtungen:\r\n" +
+                (submitted.Length == 0 ? "Keine Beobachtungen." : string.Join(Environment.NewLine, submitted)) +
+                "\r\n\r\nÄnderungen in der Datenbank:\r\n" + ChangeText(receipt);
+        };
+        var close = new Button { Text = "Schließen", AutoSize = true, DialogResult = DialogResult.OK,
+            Anchor = AnchorStyles.Right };
+        UploaderTheme.StyleButton(close);
+        layout.Controls.Add(list, 0, 1); layout.Controls.Add(details, 0, 2);
+        layout.Controls.Add(close, 0, 3);
+        dialog.Controls.Add(layout); dialog.AcceptButton = close; dialog.CancelButton = close;
+        if (list.Items.Count > 0) list.SelectedIndex = 0;
+        dialog.ShowDialog(this);
+    }
+
     private void ShowWindow() { Show(); WindowState = FormWindowState.Normal; Activate(); }
 
-    private void ChooseFolder()
+    private async void ChooseFolder()
     {
         using var dialog = new FolderBrowserDialog { Description = "WoW Forever-Installationsordner", SelectedPath = _path.Text };
         if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (!InstallationDiscovery.IsValidSelection(dialog.SelectedPath))
+        { _status.Text = "Kein gültiger WoW-Ordner gefunden. Bitte den Spielordner auswählen."; return; }
+        if (SetFolder(dialog.SelectedPath)) await SyncAsync();
+    }
+
+    private bool SetFolder(string path)
+    {
         try
         {
-            var next = _settings with { WowPath = dialog.SelectedPath };
+            var next = _settings with { WowPath = path };
             next.Save();
             _settings = next;
             _path.Text = next.WowPath;
             _seen.Clear();
-            _ = SyncAsync();
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        { _status.Text = "Einstellungen konnten nicht gespeichert werden."; }
+        { _status.Text = "Einstellungen konnten nicht gespeichert werden."; return false; }
+    }
+
+    private async Task DiscoverAsync(bool onlyIfInvalid)
+    {
+        if (_closing || _cycle is not null || _discovery is not null) return;
+        using var discovery = new CancellationTokenSource();
+        _discovery = discovery;
+        _browse.Enabled = _search.Enabled = _sync.Enabled = _retry.Enabled = false;
+        var saved = _settings.WowPath;
+        var sync = false;
+        try
+        {
+            _status.Text = "Suche nach WoW-Installationen…";
+            var found = await Task.Run(() =>
+            {
+                if (onlyIfInvalid && InstallationDiscovery.IsValidSelection(saved))
+                    return (SavedValid: true, Paths: (IReadOnlyList<string>)Array.Empty<string>());
+                return (SavedValid: false, Paths: InstallationDiscovery.Find(
+                    WindowsInstallationHints.Get(), WindowsInstallationHints.LocalRoots(), discovery.Token));
+            }, discovery.Token);
+            discovery.Token.ThrowIfCancellationRequested();
+            if (found.SavedValid) { sync = true; return; }
+            if (found.Paths.Count == 0)
+            { _status.Text = "Kein WoW-Ordner erkannt. Bitte manuell auswählen."; return; }
+            var selected = found.Paths.Count == 1 ? found.Paths[0]
+                : Visible ? ChooseDetectedFolder(found.Paths) : null;
+            if (selected is null)
+            { _status.Text = "Mehrere WoW-Ordner gefunden. Bitte einen auswählen."; return; }
+            sync = SetFolder(selected);
+            if (sync) _status.Text = "WoW-Installationsordner erkannt.";
+        }
+        catch (OperationCanceledException) when (discovery.IsCancellationRequested) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        { if (!_closing) _status.Text = "Automatische Suche nicht verfügbar. Bitte manuell auswählen."; }
+        finally
+        {
+            _discovery = null;
+            if (!_closing) _browse.Enabled = _search.Enabled = _sync.Enabled = _retry.Enabled = true;
+            if (sync && !_closing) await SyncAsync();
+        }
+    }
+
+    private string? ChooseDetectedFolder(IReadOnlyList<string> paths)
+    {
+        using var dialog = new Form { Text = "WoW-Installation auswählen", StartPosition = FormStartPosition.CenterParent,
+            ClientSize = new Size(650, 310), MinimumSize = new Size(590, 290), BackColor = UploaderTheme.Background,
+            ForeColor = UploaderTheme.Bright, Icon = _brandIcon, Font = Font, MinimizeBox = false, MaximizeBox = false };
+        dialog.HandleCreated += (_, _) => UploaderTheme.DarkTitleBar(dialog);
+        var layout = UploaderTheme.Table(1, UploaderTheme.Background);
+        layout.Padding = new Padding(15);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        layout.Controls.Add(UploaderTheme.Label("Mehrere passende Installationen gefunden:", UploaderTheme.Gold, 11, FontStyle.Bold), 0, 0);
+        var list = new ListBox { Dock = DockStyle.Fill, BackColor = UploaderTheme.Input, ForeColor = UploaderTheme.Bright,
+            HorizontalScrollbar = true, IntegralHeight = false, AccessibleName = "Gefundene WoW-Installationen" };
+        list.Items.AddRange(paths.Cast<object>().ToArray());
+        var select = new Button { Text = "Übernehmen", AutoSize = true, DialogResult = DialogResult.OK, Enabled = false };
+        var cancel = new Button { Text = "Abbrechen", AutoSize = true, DialogResult = DialogResult.Cancel };
+        UploaderTheme.StyleButton(select, true); UploaderTheme.StyleButton(cancel);
+        list.SelectedIndexChanged += (_, _) => select.Enabled = list.SelectedIndex >= 0;
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, WrapContents = false };
+        actions.Controls.Add(cancel); actions.Controls.Add(select);
+        layout.Controls.Add(list, 0, 1); layout.Controls.Add(actions, 0, 2);
+        dialog.Controls.Add(layout);
+        dialog.AcceptButton = select; dialog.CancelButton = cancel;
+        return dialog.ShowDialog(this) == DialogResult.OK ? list.SelectedItem as string : null;
     }
 
     private void ChangeConsent()
@@ -170,19 +454,21 @@ internal sealed class MainForm : Form
 
     private async Task SyncAsync()
     {
-        if (_closing || _cycle is not null) return;
+        if (_closing || _cycle is not null || _discovery is not null) return;
         if (!_settings.Enabled) { _status.Text = "Pausiert – Upload zuerst erlauben."; RefreshCounts(); return; }
         if (string.IsNullOrWhiteSpace(_settings.WowPath) || !Directory.Exists(_settings.WowPath))
         { _status.Text = "Bitte den WoW-Installationsordner auswählen."; return; }
 
         using var cycle = new CancellationTokenSource();
         _cycle = cycle;
-        _browse.Enabled = _sync.Enabled = _retry.Enabled = false;
+        _browse.Enabled = _search.Enabled = _sync.Enabled = _retry.Enabled = false;
         var path = _settings.WowPath;
+        (int Found, IReadOnlyDictionary<string, IReadOnlyList<SavedUploadBatch>> Batches)? scan = null;
         try
         {
             _status.Text = "Suche nach neuen Exportblöcken…";
-            var found = await Task.Run(() => Collect(path, cycle.Token), cycle.Token);
+            scan = await Task.Run(() => Collect(path, cycle.Token), cycle.Token);
+            var found = scan.Value.Found;
             cycle.Token.ThrowIfCancellationRequested();
             _status.Text = found == 0 ? "Noch keine ForeverBar-Speicherdatei gefunden." : "Suche abgeschlossen.";
             if (DateTimeOffset.UtcNow < _nextAttempt)
@@ -191,17 +477,27 @@ internal sealed class MainForm : Form
                 return;
             }
             var uploader = new UploadClient(_http, Endpoint);
+            var confirmedThisCycle = 0;
+            string? rejection = null;
             foreach (var pending in _queue.Pending())
             {
                 cycle.Token.ThrowIfCancellationRequested();
                 // A missing or mismatched receipt must leave the block on disk.
                 string code;
                 try { code = _queue.Read(pending); }
-                catch (InvalidDataException) { _queue.Reject(pending); continue; }
+                catch (InvalidDataException) { _queue.Reject(pending); rejection = "Prüfsumme ungültig."; continue; }
                 _status.Text = "Übertrage AFD-Exportblock…";
                 var result = await uploader.SendAsync(code, cycle.Token);
-                if (result.Outcome == UploadOutcome.Accepted) _queue.Acknowledge(pending);
-                else if (result.Outcome == UploadOutcome.Rejected) _queue.Reject(pending);
+                if (result.Outcome == UploadOutcome.Accepted)
+                {
+                    _queue.Acknowledge(pending, result.Receipt);
+                    confirmedThisCycle++;
+                }
+                else if (result.Outcome == UploadOutcome.Rejected)
+                {
+                    _queue.Reject(pending);
+                    rejection = result.Message;
+                }
                 else
                 {
                     _nextAttempt = DateTimeOffset.UtcNow + (result.RetryAfter ?? TimeSpan.FromMinutes(1));
@@ -209,7 +505,10 @@ internal sealed class MainForm : Form
                     return;
                 }
             }
-            if (_queue.RejectedCount > 0) _status.Text = "Einige Blöcke wurden abgelehnt und bleiben lokal erhalten.";
+            if (_queue.RejectedCount > 0) _status.Text = rejection is null
+                ? "Einige Blöcke wurden abgelehnt und bleiben lokal erhalten."
+                : $"Einige Blöcke abgelehnt: {rejection}";
+            else if (confirmedThisCycle > 0) _status.Text = $"Upload erfolgreich – {confirmedThisCycle} {(confirmedThisCycle == 1 ? "Exportblock" : "Exportblöcke")} bestätigt.";
             else if (found > 0) _status.Text = "Keine ausstehenden Exportblöcke.";
         }
         catch (OperationCanceledException) when (cycle.IsCancellationRequested)
@@ -221,18 +520,32 @@ internal sealed class MainForm : Form
         }
         finally
         {
+            if (!_closing && _settings.Enabled && scan is { } collected)
+            {
+                try
+                {
+                    var progress = await Task.Run(() => PublishReceipts(collected.Batches));
+                    if (!_closing && _settings.Enabled)
+                        _cleanupNote.Text = progress;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (!_closing) _cleanupNote.Text = "Bestätigte Addon-Daten: Bereinigungsbestätigung folgt beim nächsten Versuch.";
+                }
+            }
             _cycle = null;
             if (!_closing)
             {
-                _browse.Enabled = _sync.Enabled = _retry.Enabled = true;
+                _browse.Enabled = _search.Enabled = _sync.Enabled = _retry.Enabled = true;
                 RefreshCounts();
             }
         }
     }
 
-    private int Collect(string root, CancellationToken token)
+    private (int Found, IReadOnlyDictionary<string, IReadOnlyList<SavedUploadBatch>> Batches) Collect(string root, CancellationToken token)
     {
         var files = SavedExports.FindFiles(root);
+        var batches = new Dictionary<string, IReadOnlyList<SavedUploadBatch>>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files)
         {
             token.ThrowIfCancellationRequested();
@@ -240,29 +553,59 @@ internal sealed class MainForm : Form
             {
                 var info = new FileInfo(file);
                 var stamp = (info.LastWriteTimeUtc, info.Length);
-                if (_seen.TryGetValue(file, out var previous) && previous == stamp) continue;
+                if (_seen.TryGetValue(file, out var previous) && previous.Modified == stamp.LastWriteTimeUtc && previous.Length == stamp.Length)
+                {
+                    batches[file] = previous.Batches;
+                    continue;
+                }
                 // A recently written file will be examined on the next timer tick.
                 if (DateTime.UtcNow - stamp.LastWriteTimeUtc < TimeSpan.FromSeconds(2)) continue;
-                foreach (var code in SavedExports.Read(file))
+                var transport = SavedExports.ReadTransport(file);
+                foreach (var code in transport.Blocks)
                 {
                     token.ThrowIfCancellationRequested();
                     _queue.Enqueue(code);
                 }
-                _seen[file] = stamp;
+                _seen[file] = (stamp.LastWriteTimeUtc, stamp.Length, transport.Batches);
+                batches[file] = transport.Batches;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.DecoderFallbackException)
             { /* Save in progress or unreadable file: do not mark as seen. */ }
         }
-        return files.Count;
+        // Do not keep manifests from an account/installation that was no longer found.
+        foreach (var file in _seen.Keys)
+            if (!files.Contains(file, StringComparer.OrdinalIgnoreCase)) _seen.TryRemove(file, out _);
+        return (files.Count, batches);
+    }
+
+    private string PublishReceipts(IReadOnlyDictionary<string, IReadOnlyList<SavedUploadBatch>> snapshots)
+    {
+        var confirmed = 0;
+        var unavailable = false;
+        foreach (var client in snapshots.Select(entry => (Bridge: ReceiptBridge.ForSavedFile(entry.Key), entry.Value))
+            .Where(entry => entry.Bridge is not null).GroupBy(entry => entry.Bridge!, StringComparer.OrdinalIgnoreCase))
+        {
+            var ids = ReceiptBridge.ConfirmedIds(client.SelectMany(entry => entry.Value), _queue);
+            if (ids.Count == 0) continue;
+            if (ReceiptBridge.Publish(client.Key, ids)) confirmed += ids.Count;
+            else unavailable = true;
+        }
+        if (unavailable) return "Bereinigungsbestätigung noch nicht verfügbar – Daten bleiben erhalten.";
+        if (confirmed > 0) return "Bestätigte Addon-Daten werden beim nächsten vollständigen WoW-Start bereinigt.";
+        return "Daten werden nach Ausloggen, Spielende oder /reload verfügbar.";
     }
 
     private void RefreshCounts()
     {
         try
         {
-            _counts.Text = $"Wartend: {_queue.PendingCount}    Bestätigt: {_queue.SentCount}    Abgelehnt: {_queue.RejectedCount}";
-            _last.Text = $"Letzter bestätigter Upload: {_queue.LastReceipt?.ToLocalTime().ToString("g") ?? "–"}";
+            _pending.Text = _queue.PendingCount.ToString();
+            _confirmed.Text = _queue.SentCount.ToString();
+            _rejected.Text = _queue.RejectedCount.ToString();
+            var latest = _queue.ConfirmedUploads(1).FirstOrDefault();
+            _last.Text = $"Letzter bestätigter Upload: {latest?.ConfirmedAt.ToLocalTime().ToString("g") ?? "–"}";
+            RefreshReceipt(latest);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _counts.Text = "Warteschlange derzeit nicht verfügbar."; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _pending.Text = _confirmed.Text = _rejected.Text = "–"; _last.Text = "Warteschlange derzeit nicht verfügbar."; RefreshReceipt(null); }
     }
 }
