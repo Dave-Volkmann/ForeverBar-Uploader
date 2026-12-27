@@ -4,7 +4,7 @@ ForeverBar Uploader is a free, open-source Windows desktop application that auto
 
 It is built in C# with .NET 10 and Windows Forms. The uploader detects compatible World of Warcraft installations, processes the addon's existing AFD export blocks and displays server-confirmed import results. Uploading is strictly opt-in.
 
-**Current version:** 1.1.0. The first real-world upload was successfully confirmed. Public code-signed installers and automatic application updates are not available yet; SignPath Foundation integration is being prepared.
+**Latest published version:** 1.1.0 (unsigned portable prerelease). Version 1.2.0 prepares a ClickOnce installer and automatic program update checks at startup. Public signed installers and live application updates are not available yet; SignPath Foundation integration is pending.
 
 [MIT License](LICENSE) · [Privacy Policy](PRIVACY.md) · [Code Signing Policy](CODE_SIGNING.md) · [Releases](https://github.com/Dave-Volkmann/ForeverBar-Uploader/releases)
 
@@ -48,7 +48,7 @@ The search checks running WoW processes, Windows installation entries and typica
 
 Pending export blocks are stored locally under `%LOCALAPPDATA%/ForeverBarUploader/outbox`. SHA-256 serves as a local content identifier. A pending block is removed only after a matching server-side JSON acknowledgement. Rejected blocks remain local and can be retried explicitly. Network errors trigger retries.
 
-Disabling automatic uploads pauses transmission; a request already accepted by the server cannot be recalled. The queue is retained and processing resumes when consent is renewed. Windows startup is optional; in the development environment, it points to the current build path.
+Disabling automatic uploads pauses transmission; a request already accepted by the server cannot be recalled. The queue is retained and processing resumes when consent is renewed. Windows startup is optional. Portable builds start the current executable in the notification area; an installed ClickOnce build starts through its stable Start menu link so the startup update check is retained. The installed build currently opens its normal window.
 
 ## Import confirmation
 
@@ -89,7 +89,7 @@ GitHub Actions builds and tests an **unsigned Windows x64 development candidate*
 
 To update only the bilingual description of an existing unpublished unsigned prerelease draft, run the same workflow with **refresh_draft_notes** enabled. This preserves the original ZIP, checksum, target commit, run ID and draft status and explicitly retains or restores the intended version tag if GitHub assigned an internal draft placeholder. The German changelog must match the original build. If GitHub rejects the tag update, review the existing draft in the web interface; never change its target to a newer commit just to make publication succeed. It does not publish the release.
 
-Code signing and ClickOnce deployment with a stable HTTPS publication URL are planned following SignPath approval. See [SignPath setup](docs/SIGNPATH_SETUP.md) for details. Do not disable Windows security protections for development candidates.
+The [ClickOnce installation profile](docs/CLICKONCE.md) and separate verification workflow prepare an unsigned candidate; its placeholder update URL is deliberately not live. Production hosting and signing follow SignPath approval. See [SignPath setup](docs/SIGNPATH_SETUP.md) for details. Do not disable Windows security protections for development candidates.
 
 ## Uninstallation
 

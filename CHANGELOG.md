@@ -1,5 +1,21 @@
 # Changelog / Änderungen
 
+## 1.2.0
+
+### English
+
+- Prepared a Visual Studio ClickOnce installation profile for Windows x64, with optional application updates checked before startup.
+- Added a dedicated GitHub Actions build and deployment-manifest verification for unsigned ClickOnce candidates. Public hosting and code signing remain pending.
+- Installed Windows startup uses the stable ClickOnce Start menu link instead of a version-specific executable; portable startup remains unchanged.
+- Existing upload settings, queue and consent remain in the same local directory. Updated privacy documentation.
+
+### Deutsch
+
+- Visual-Studio-ClickOnce-Installationsprofil für Windows x64 mit automatischer Prüfung auf optionale Programmupdates vor dem Start vorbereitet.
+- Eigener GitHub-Actions-Build mit Prüfung der Bereitstellungsmanifeste für unsignierte ClickOnce-Testpakete. Öffentliche Bereitstellung und Signierung stehen noch aus.
+- Windows-Autostart nutzt bei installierten Versionen die feste ClickOnce-Startmenüverknüpfung statt einer versionsabhängigen EXE. Portabler Autostart bleibt unverändert.
+- Bestehende Upload-Einstellungen, Warteschlange und Zustimmung verbleiben im selben lokalen Verzeichnis. Datenschutzhinweise aktualisiert.
+
 ## 1.1.0
 
 ### English

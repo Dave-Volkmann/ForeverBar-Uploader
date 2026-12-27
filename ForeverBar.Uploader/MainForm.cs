@@ -62,7 +62,7 @@ internal sealed class MainForm : Form
 
         _path.Text = _settings.WowPath;
         _enabled.Checked = _settings.Enabled;
-        _startup.Checked = IsStartupEnabled();
+        _startup.Checked = InitializeStartup();
         _initializing = false;
         _search.Click += async (_, _) => await DiscoverAsync(false);
         _browse.Click += (_, _) => ChooseFolder();
@@ -423,7 +423,8 @@ internal sealed class MainForm : Form
         "Einstellungen, Warteschlange und Importbestätigungen bleiben lokal gespeichert. Nach vollständiger Bestätigung kann " +
         "eine Bestätigungsdatei im Addon-Ordner aktualisiert werden. Das Addon bereinigt beim nächsten vollständigen WoW-Start " +
         "nur unveränderte, vollständig bestätigte Sammlungen. SavedVariables werden nicht durch den Uploader umgeschrieben.\n\n" +
-        "Die Automatik ist freiwillig und kann jederzeit deaktiviert werden. Weitere Informationen: PRIVACY.md im öffentlichen " +
+        "Die Automatik ist freiwillig und kann jederzeit deaktiviert werden. Eine installierte ClickOnce-Version prüft vor dem Start " +
+        "am HTTPS-Installationsort auf Programmupdates; dabei werden keine AFD-Daten übertragen. Weitere Informationen: PRIVACY.md im öffentlichen " +
         "ForeverBar-Uploader-Repository und die Datenschutzerklärung auf azeroth-forever.net.";
 
     private void ChangeConsent()
@@ -460,25 +461,69 @@ internal sealed class MainForm : Form
     }
 
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValue = "ForeverBarUploader";
+    private static bool IsClickOnce => StartupCommand.IsClickOnce(
+        Environment.GetEnvironmentVariable("ClickOnce_IsNetworkDeployed"));
+
+    private static string? GetStartupCommand() => StartupCommand.Create(
+        IsClickOnce, Application.ExecutablePath,
+        Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+        Environment.GetFolderPath(Environment.SpecialFolder.Windows), File.Exists);
+
     private static bool IsStartupEnabled()
     {
-        try { using var key = Registry.CurrentUser.OpenSubKey(RunKey); return key?.GetValue("ForeverBarUploader") is string; }
+        try { using var key = Registry.CurrentUser.OpenSubKey(RunKey); return key?.GetValue(RunValue) is string; }
         catch { return false; }
     }
+
+    private bool InitializeStartup()
+    {
+        if (!IsStartupEnabled()) return false;
+        if (!IsClickOnce) return true;
+        // Transfer an already enabled startup entry to the stable installed shortcut.
+        // On first launch the shortcut might not yet be available; never fall back
+        // to the version-specific ClickOnce cache executable.
+        try
+        {
+            var command = GetStartupCommand();
+            using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+            if (command is null)
+            {
+                key?.DeleteValue(RunValue, false);
+                MessageBox.Show(this, "ClickOnce-Startverknüpfung fehlt. Der bisherige Autostart wurde deaktiviert. Bitte nach der Installation erneut aktivieren.", "ForeverBar Uploader", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return false;
+            }
+            if (key?.GetValue(RunValue) is string old && !string.Equals(old, command, StringComparison.Ordinal))
+                key.SetValue(RunValue, command);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        { MessageBox.Show(this, "Windows-Autostart konnte nicht aktualisiert werden.", "ForeverBar Uploader"); }
+        return IsStartupEnabled();
+    }
+
     private void ChangeStartup()
     {
         if (_initializing) return;
         try
         {
-            using var key = Registry.CurrentUser.CreateSubKey(RunKey);
             if (_startup.Checked)
-                key.SetValue("ForeverBarUploader", $"\"{Application.ExecutablePath}\" --tray");
-            else key.DeleteValue("ForeverBarUploader", false);
+            {
+                var command = GetStartupCommand();
+                if (command is null)
+                    throw new InvalidOperationException("ClickOnce-Startverknüpfung fehlt.");
+                using var key = Registry.CurrentUser.CreateSubKey(RunKey);
+                key.SetValue(RunValue, command);
+            }
+            else
+            {
+                using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+                key?.DeleteValue(RunValue, false);
+            }
         }
         catch
         {
             _initializing = true; _startup.Checked = IsStartupEnabled(); _initializing = false;
-            _status.Text = "Windows-Autostart konnte nicht geändert werden.";
+            _status.Text = "Windows-Autostart konnte nicht geändert werden. Bei ClickOnce muss die Startmenü-Verknüpfung vorhanden sein.";
         }
     }
 

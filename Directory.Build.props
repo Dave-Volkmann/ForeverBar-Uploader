@@ -1,7 +1,7 @@
 <Project>
   <PropertyGroup>
     <!-- One version and one product identity for all first-party binaries. -->
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>ForeverBar Uploader</Product>
     <Company>Dave Volkmann</Company>
     <Copyright>Copyright (c) 2026 Dave Volkmann</Copyright>
