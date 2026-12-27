@@ -1,10 +1,10 @@
-name: Release-Entwurf vorbereiten
+name: Release-Entwurf vorbereiten (ClickOnce)
 
 on:
   workflow_dispatch:
     inputs:
-      refresh_draft_notes:
-        description: 'Nur Beschreibung eines vorhandenen Entwurfs aktualisieren / Refresh existing draft notes only'
+      deploy_signed:
+        description: 'SignPath-Signierung, Live-Deployment und Release-Entwurf (nach Freigabe)'
         type: boolean
         default: false
 
@@ -15,16 +15,120 @@ concurrency:
   group: prepare-uploader-release
   cancel-in-progress: false
 
+env:
+  CLICKONCE_URL: https://azeroth-forever.net/downloads/foreverbar-uploader/
+
 jobs:
   build:
-    if: github.ref == 'refs/heads/main' && !inputs.refresh_draft_notes
-    uses: ./.github/workflows/check-uploader.yml
-
-  draft:
     if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    outputs:
+      version: ${{ steps.stage.outputs.version }}
+      artifact-id: ${{ steps.artifact.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14c95bf1 # v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project ForeverBar.Uploader.Core.Tests --configuration Release
+      - run: python -m unittest discover -s scripts -p 'test_*.py'
+      - name: Build and stage the web installation
+        id: stage
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = ([xml](Get-Content 'Directory.Build.props' -Raw)).Project.PropertyGroup.Version
+          ./scripts/build_clickonce.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'clickonce-build') -InstallUrl $env:CLICKONCE_URL
+          python scripts/stage_clickonce.py (Join-Path $env:RUNNER_TEMP 'clickonce-build') (Join-Path $env:RUNNER_TEMP 'clickonce-web') "$version.0" $env:CLICKONCE_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Staging failed' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Upload precise unsigned web candidate for SignPath
+        id: artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ClickOnce-Webserver-unsigned-v${{ steps.stage.outputs.version }}
+          path: ${{ runner.temp }}/clickonce-web
+          if-no-files-found: error
+          retention-days: 30
+      - name: Preview summary
+        if: "!inputs.deploy_signed"
+        shell: pwsh
+        run: |
+          'Unsigned development artifact only. No signing, website changes, or GitHub release. Enable deploy_signed only after SignPath and server configuration.' >> $env:GITHUB_STEP_SUMMARY
+
+  sign:
+    if: github.ref == 'refs/heads/main' && inputs.deploy_signed
     needs: build
+    environment: clickonce-signing
+    runs-on: windows-latest
+    timeout-minutes: 70
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require explicit SignPath activation and approved configuration
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          SIGNING_ENABLED: ${{ vars.CLICKONCE_SIGNING_ENABLED }}
+          SIGNPATH_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          CERT: ${{ vars.CLICKONCE_CERT_THUMBPRINT }}
+          SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:SIGNING_ENABLED -ne 'true') { throw 'SignPath is not activated for production ClickOnce releases.' }
+          foreach ($name in 'SIGNPATH_ORG','SIGNPATH_PROJECT','SIGNPATH_POLICY','SIGNPATH_ARTIFACT','CERT','SIGNPATH_TOKEN') {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing $name in clickonce-signing environment." }
+          }
+          if ($env:CERT.Replace(' ', '') -notmatch '^[0-9A-Fa-f]{40}$') { throw 'Invalid certificate thumbprint.' }
+          $main = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
+          if ($LASTEXITCODE -ne 0 -or $main -ne $env:GITHUB_SHA) { throw 'main changed; start a new run.' }
+      - name: Submit the exact build artifact for manual SignPath approval
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: ${{ runner.temp }}/clickonce-signed
+      - name: Verify the actual signed bytes, certificate, manifests and timestamps
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+          CERT: ${{ vars.CLICKONCE_CERT_THUMBPRINT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./scripts/verify_signed_clickonce.ps1 -Directory (Join-Path $env:RUNNER_TEMP 'clickonce-signed') -Version "$env:VERSION.0" -InstallUrl $env:CLICKONCE_URL -CertificateThumbprint $env:CERT
+          python scripts/stage_clickonce.py (Join-Path $env:RUNNER_TEMP 'clickonce-signed') (Join-Path $env:RUNNER_TEMP 'clickonce-signed-web') "$env:VERSION.0" $env:CLICKONCE_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Signed staging failed' }
+      - name: Upload verified signed web files
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ClickOnce-Webserver-signed-v${{ needs.build.outputs.version }}
+          path: ${{ runner.temp }}/clickonce-signed-web
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy-and-draft:
+    if: github.ref == 'refs/heads/main' && inputs.deploy_signed
+    needs: [build, sign]
+    environment: clickonce-production
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: write
       actions: read
@@ -32,106 +136,45 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Geprüftes Windows-ZIP übernehmen
+      - name: Download verified signed artifact from this run only
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ClickOnce-Webserver-signed-v${{ needs.build.outputs.version }}
+          path: signed-web
+      - name: Verify source and release availability before changing the server
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-          ARTIFACT_ID: ${{ needs.build.outputs.artifact-id }}
-          ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact-digest }}
-        shell: bash
         run: |
           set -euo pipefail
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$ARTIFACT_ID" =~ ^[0-9]+$ ]]
-          [[ "${ARTIFACT_DIGEST#sha256:}" =~ ^[0-9a-f]{64}$ ]]
-          mkdir -p dist
-          archive="dist/ForeverBar-Uploader-v$VERSION-win-x64-unsigned.zip"
-          # Download the exact archive from this run, not an earlier candidate.
-          curl --fail --silent --show-error --location \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" \
-            --output "$archive"
-          python3 scripts/prepare_release.py "$archive" "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$ARTIFACT_DIGEST"
-      - name: Release-Entwurf anlegen (unsigniert, keine Veröffentlichung)
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          tag="v$VERSION"
+          releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r --arg tag "$tag" '.[][] | select(.tag_name == $tag) | .id')"
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
+          if [[ -n "$releases" ]] || grep -Fxq "$tag" <<< "$tags"; then
+            echo "::error::Release or tag already exists; no files deployed."
+            exit 1
+          fi
+          python3 scripts/verify_clickonce.py signed-web "$VERSION.0" "$CLICKONCE_URL"
+          python3 scripts/clickonce_release.py notes signed-web "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" release-notes.md
+      - name: Deploy signed installation and update files to STRATO
+        shell: bash
+        env:
+          STRATO_HOST: ${{ secrets.STRATO_HOST }}
+          STRATO_USER: ${{ vars.STRATO_USER }}
+          STRATO_SSH_KEY: ${{ secrets.STRATO_SSH_KEY }}
+          STRATO_KNOWN_HOSTS: ${{ secrets.STRATO_KNOWN_HOSTS }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: bash scripts/deploy_clickonce.sh signed-web "$VERSION"
+      - name: Create reviewable draft with only the signed setup EXE
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
-        shell: bash
         run: |
           set -euo pipefail
-          tag="v$VERSION"
-          # Fail closed on API errors and do not replace existing releases/tags.
-          current_main="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
-          if [[ "$current_main" != "$GITHUB_SHA" ]]; then
-            echo "::error::main was updated during the build. Start a new run."
-            exit 1
-          fi
-          releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -r --arg zip "ForeverBar-Uploader-$tag-win-x64-unsigned.zip" --arg tag "$tag" '.[][] | select(.tag_name == $tag or any(.assets[]?; .name == $zip)) | .id')"
-          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
-          if [[ -n "$releases" ]] || grep -Fxq "$tag" <<< "$tags"; then
-            echo "::error::Release or tag $tag already exists; nothing was overwritten."
-            exit 1
-          fi
-          archive="dist/ForeverBar-Uploader-$tag-win-x64-unsigned.zip"
-          url="$(gh release create "$tag" "$archive" "$archive.sha256" \
-            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
-            --title "ForeverBar Uploader $VERSION (Unsigned preview / Unsignierte Testversion)" --notes-file dist/release-notes.md)"
-          printf '## Release-Entwurf vorbereitet\n\n[Entwurf prüfen und manuell veröffentlichen](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"
-
-  refresh-draft:
-    if: github.ref == 'refs/heads/main' && inputs.refresh_draft_notes
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Nur Beschreibung des bestehenden unsignierten Entwurfs aktualisieren
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          version="$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("Directory.Build.props").findtext("./PropertyGroup/Version"))')"
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          mkdir -p dist
-          tag="v$version"
-          zip="ForeverBar-Uploader-$tag-win-x64-unsigned.zip"
-          # Include a placeholder draft only when its assets identify this exact version.
-          # Fail on ambiguous matches, published releases or an already existing git tag.
-          echo "Locate draft for $tag"
-          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
-            jq -e --arg tag "$tag" --arg zip "$zip" '[.[][] | select(.tag_name == $tag or any(.assets[]?; .name == $zip))] | if length == 1 and .[0].draft == true and .[0].prerelease == true then .[0] else error("Expected one unpublished prerelease draft for this version") end' > dist/draft.json
-          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
-          if grep -Fxq "$tag" <<< "$tags"; then
-            echo "::error::Existing git tag $tag; refusing to alter the draft."
-            exit 1
-          fi
-          echo "Validate original commit, ZIP digest and changelog"
-          python3 scripts/refresh_draft_notes.py dist/draft.json "$version" dist/update.json
-          id="$(jq -er '.id | select(type == "number")' dist/draft.json)"
-          # Recheck that the release and its assets have not changed.
-          gh api "repos/$GITHUB_REPOSITORY/releases/$id" > dist/current-draft.json
-          if ! jq -e --slurpfile original dist/draft.json '.draft == true and .prerelease == true and .tag_name == $original[0].tag_name and .target_commitish == $original[0].target_commitish and .body == $original[0].body and .name == $original[0].name and ([.assets[] | {id,name,size,digest}] | sort_by(.id)) == ([$original[0].assets[] | {id,name,size,digest}] | sort_by(.id))' dist/current-draft.json > /dev/null; then
-            echo "::error::The draft changed during preparation; no update sent. Run again."
-            exit 1
-          fi
-          # Include the intended tag and exact original target; omission can reset a draft tag.
-          # Never publish, upload/delete assets, create a git tag or choose a newer target.
-          echo "Update draft $id (tag: $tag; target: $(jq -r '.target_commitish' dist/update.json))"
-          if ! gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" --input dist/update.json > dist/patch-response.json; then
-            echo "::error::GitHub rejected the draft update. Edit the existing draft in GitHub and select $tag at its original source commit; do not create a replacement release or retarget to main."
-            exit 1
-          fi
-          # Verify stored state by ID, not only the PATCH response.
-          gh api "repos/$GITHUB_REPOSITORY/releases/$id" > dist/updated-draft.json
-          if ! jq -e --slurpfile update dist/update.json --slurpfile original dist/draft.json '.draft == true and .prerelease == true and .tag_name == $update[0].tag_name and .target_commitish == $original[0].target_commitish and .name == $update[0].name and .body == $update[0].body and ([.assets[] | {id,name,size,digest}] | sort_by(.id)) == ([$original[0].assets[] | {id,name,size,digest}] | sort_by(.id))' dist/updated-draft.json > /dev/null; then
-            echo "::error::Draft update returned unexpected state (tag: $(jq -r '.tag_name' dist/updated-draft.json); target: $(jq -r '.target_commitish' dist/updated-draft.json); draft: $(jq -r '.draft' dist/updated-draft.json)). Check the existing release before publishing."
-            exit 1
-          fi
-          printf '## Draft notes updated / Entwurfstext aktualisiert\n\n[Review draft / Entwurf prüfen](%s)\n' "$(jq -r '.html_url' dist/updated-draft.json)" >> "$GITHUB_STEP_SUMMARY"
+          cp signed-web/setup.exe ForeverBar-Uploader-Setup.exe
+          url="$(gh release create "v$VERSION" ForeverBar-Uploader-Setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "ForeverBar Uploader $VERSION" --notes-file release-notes.md)"
+          printf '## Signed ClickOnce deployment is live\n\n[Review and publish the Setup-only draft](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"

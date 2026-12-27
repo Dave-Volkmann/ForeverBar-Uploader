@@ -30,7 +30,8 @@ $msbuildArgs = @(
     $project, '/restore', '/t:Publish', '/p:Configuration=Release',
     "/p:PublishProfile=$profile", "/p:PublishDir=$publish", "/p:PublishUrl=$publish",
     "/p:ApplicationVersion=$version.0", "/p:ClickOnceInstallUrl=$InstallUrl",
-    '/p:ContinuousIntegrationBuild=true', '/p:SignManifests=false', '/verbosity:minimal'
+    '/p:ContinuousIntegrationBuild=true', '/p:SignManifests=false',
+    '/p:DebugType=none', '/p:DebugSymbols=false', '/verbosity:minimal'
 )
 & $msbuild @msbuildArgs
 if ($LASTEXITCODE -ne 0) { throw 'ClickOnce publish failed.' }

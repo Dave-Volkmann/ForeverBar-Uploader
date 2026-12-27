@@ -1,7 +1,9 @@
 from pathlib import Path
 import tempfile
+import shutil
 import unittest
 from verify_clickonce import verify
+from stage_clickonce import stage
 
 
 class ClickOnceVerificationTests(unittest.TestCase):
@@ -36,6 +38,23 @@ class ClickOnceVerificationTests(unittest.TestCase):
 
     def test_valid(self):
         verify(self.root, self.version, self.url)
+
+    def test_stage_omits_unreferenced_outputs(self):
+        (self.root / "ForeverBar.Uploader.dll").write_bytes(b"duplicate")
+        (self.app / "debug.pdb.deploy").write_bytes(b"debug")
+        destination = self.root.parent / (self.root.name + "-staged")
+        self.addCleanup(shutil.rmtree, destination, True)
+        stage(self.root, destination, self.version, self.url)
+        self.assertEqual({p.name for p in destination.iterdir()},
+                         {"setup.exe", "ForeverBar.Uploader.application", "Application Files"})
+        self.assertFalse(any(destination.rglob("debug.pdb.deploy")))
+        verify(destination, self.version, self.url)
+        with self.assertRaises(ValueError):
+            stage(self.root, destination, self.version, self.url)
+
+    def test_stage_cannot_write_into_source(self):
+        with self.assertRaises(ValueError):
+            stage(self.root, self.root / "stage", self.version, self.url)
 
     def test_missing_startup_update(self):
         self.deployment.write_text(self.xml.replace("<a2:beforeApplicationStartup/>", ""))

@@ -4,7 +4,7 @@ ForeverBar Uploader is a free, open-source Windows desktop application that auto
 
 It is built in C# with .NET 10 and Windows Forms. The uploader detects compatible World of Warcraft installations, processes the addon's existing AFD export blocks and displays server-confirmed import results. Uploading is strictly opt-in.
 
-**Latest published version:** 1.1.0 (unsigned portable prerelease). Version 1.2.0 prepares a ClickOnce installer and automatic program update checks at startup. Public signed installers and live application updates are not available yet; SignPath Foundation integration is pending.
+**Latest published version:** 1.1.0 (unsigned portable prerelease). Version 1.2.0 prepares a ClickOnce installer and automatic program update checks at startup. The Setup-only release and HTTPS deployment workflow is prepared; public signed installers and live updates remain disabled until SignPath and server configuration are complete.
 
 [MIT License](LICENSE) · [Privacy Policy](PRIVACY.md) · [Code Signing Policy](CODE_SIGNING.md) · [Releases](https://github.com/Dave-Volkmann/ForeverBar-Uploader/releases)
 
@@ -19,7 +19,11 @@ It is built in C# with .NET 10 and Windows Forms. The uploader detects compatibl
 
 ## Getting started
 
-### Portable Windows build
+### Windows installation (planned)
+
+After SignPath approval, new public releases will contain only `ForeverBar-Uploader-Setup.exe`. The installer retrieves the signed files from [Azeroth Forever](https://azeroth-forever.net/) and checks for updates before every application start. The public installer is not available yet.
+
+### Portable Windows build (legacy version)
 
 Download a published ZIP from [GitHub Releases](https://github.com/Dave-Volkmann/ForeverBar-Uploader/releases) when available. The current portable Windows x64 build requires the [.NET 10 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/10.0). Extract the entire ZIP into a folder, then run `ForeverBar.Uploader.exe`.
 
@@ -81,15 +85,14 @@ Tests use simulated HTTP responses, never the live database. Installation detect
 
 GitHub Actions builds and tests an **unsigned Windows x64 development candidate** (requires the .NET 10 Desktop Runtime x64). The candidate is available in the artifacts of its workflow run. An Actions artifact alone is not a public GitHub release.
 
-### Prepare a release
+### Prepare a ClickOnce release
 
-1. Update the version in `Directory.Build.props` and the corresponding `English` and `Deutsch` sections of `CHANGELOG.md` through a pull request to `main`.
-2. In [GitHub Actions](https://github.com/Dave-Volkmann/ForeverBar-Uploader/actions), select **Release-Entwurf vorbereiten** (Prepare release draft), then **Run workflow → main**. The Windows build, tests and package verification run again.
-3. Review the automatically created draft on [GitHub Releases](https://github.com/Dave-Volkmann/ForeverBar-Uploader/releases), including the ZIP, SHA-256 checksum and release notes. Only **Publish release** makes it public. The workflow currently creates an unsigned prerelease draft rather than publishing it automatically. Existing versions are not overwritten.
+1. Update the version in `Directory.Build.props` and the English and German sections of `CHANGELOG.md` before merging to `main`.
+2. Run **Release-Entwurf vorbereiten (ClickOnce)** on `main` in [GitHub Actions](https://github.com/Dave-Volkmann/ForeverBar-Uploader/actions). Unchecked `deploy_signed` builds an unsigned, clean webserver artifact only.
+3. After SignPath approval, configure the protected signing and deployment environments and complete the Windows acceptance tests in [ClickOnce deployment](docs/CLICKONCE.md). Enable `deploy_signed` for the intentional live deployment. Only verified signed files are uploaded to the webserver. The new manifest is activated last.
+4. Review the GitHub release draft after a successful deployment. Its sole uploaded release asset is `ForeverBar-Uploader-Setup.exe`; the SHA-256 is in the bilingual description. Click **Publish release** only after successful installation testing. Existing releases/tags are never overwritten.
 
-To update only the bilingual description of an existing unpublished unsigned prerelease draft, run the same workflow with **refresh_draft_notes** enabled. This preserves the original ZIP, checksum, target commit, run ID and draft status and explicitly retains or restores the intended version tag if GitHub assigned an internal draft placeholder. The German changelog must match the original build. If GitHub rejects the tag update, review the existing draft in the web interface; never change its target to a newer commit just to make publication succeed. It does not publish the release.
-
-The [ClickOnce installation profile](docs/CLICKONCE.md) and separate verification workflow prepare an unsigned candidate; its placeholder update URL is deliberately not live. Production hosting and signing follow SignPath approval. See [SignPath setup](docs/SIGNPATH_SETUP.md) for details. Do not disable Windows security protections for development candidates.
+Portable ZIP releases before 1.2.0 remain available as legacy releases. The portable verification build is retained internally; it is no longer the public release workflow. The local Visual Studio profile retains a reserved placeholder URL by default; CI and the release workflow use the stable production HTTPS location, but previews are not installable public releases. See [SignPath setup](docs/SIGNPATH_SETUP.md). Do not disable Windows security protections.
 
 ## Uninstallation
 
