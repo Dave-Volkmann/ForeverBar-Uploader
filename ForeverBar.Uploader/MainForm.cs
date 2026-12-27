@@ -38,6 +38,7 @@ internal sealed class MainForm : Form
     private CancellationTokenSource? _cycle, _discovery;
     private DateTimeOffset _nextAttempt;
     private bool _closing, _initializing = true;
+    private bool? _wasWowStopped;
 
     public MainForm()
     {
@@ -635,6 +636,11 @@ internal sealed class MainForm : Form
     private IReadOnlyList<string> Collect(string root, CancellationToken token)
     {
         var files = SavedExports.FindFiles(root);
+        // Force a fresh final scan on transition to a stopped game, even if a
+        // previous /reload produced an equal-sized file with a similar timestamp.
+        var stopped = WindowsInstallationHints.WowStopped();
+        if (stopped && _wasWowStopped != true) _seen.Clear();
+        _wasWowStopped = stopped;
         foreach (var file in files)
         {
             token.ThrowIfCancellationRequested();
@@ -676,7 +682,7 @@ internal sealed class MainForm : Form
             switch (result)
             {
                 case CleanupResult.Cleaned: cleaned++; _seen.TryRemove(file, out _); break;
-                case CleanupResult.WaitingForUpload: waiting = true; break;
+                case CleanupResult.WaitingForUpload: waiting = true; _seen.TryRemove(file, out _); break;
                 case CleanupResult.Deferred: deferred = true; break;
             }
         }
