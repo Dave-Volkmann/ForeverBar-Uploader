@@ -1,0 +1,182 @@
+name: Signierten Certum-Release vorbereiten
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful unsigned build run ID
+        required: true
+        type: string
+      staging_release_id:
+        description: Temporary signed staging draft ID
+        required: true
+        type: string
+      signed_asset_id:
+        description: Signed staging ZIP asset ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: prepare-uploader-release
+  cancel-in-progress: false
+
+env:
+  CLICKONCE_URL: https://azeroth-forever.net/clickonce/foreverbar-uploader/
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    environment: clickonce-signing
+    runs-on: windows-latest
+    timeout-minutes: 20
+    # GitHub requires repository write access to view unpublished release drafts.
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      version: ${{ steps.gate.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Require authorized certificate and exact current main build
+        id: gate
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_ENABLED: ${{ vars.CLICKONCE_CERTUM_ENABLED }}
+          CERT: ${{ vars.CLICKONCE_CERT_THUMBPRINT }}
+          BUILD: ${{ inputs.build_run_id }}
+          STAGING: ${{ inputs.staging_release_id }}
+          ASSET: ${{ inputs.signed_asset_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:SIGNING_ENABLED -ne 'true') { throw 'Certum production signing not enabled.' }
+          if ($env:CERT.Replace(' ', '') -notmatch '^[0-9A-Fa-f]{40}$') { throw 'Configure the approved certificate thumbprint.' }
+          foreach ($id in $env:BUILD, $env:STAGING, $env:ASSET) {
+            if ($id -notmatch '^[0-9]+$') { throw 'Invalid GitHub ID.' }
+          }
+          $main = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:BUILD" | ConvertFrom-Json
+          if ($main -ne $env:GITHUB_SHA -or $run.head_sha -ne $main -or $run.head_branch -ne 'main' -or
+              $run.event -ne 'workflow_dispatch' -or $run.conclusion -ne 'success' -or
+              $run.path -notmatch '^\.github/workflows/prepare-release\.yml(?:@refs/heads/main)?$') {
+            throw 'Not the successful release build of current main.'
+          }
+          $version = ([xml](Get-Content 'Directory.Build.props' -Raw)).Project.PropertyGroup.Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version.' }
+          $tag = "certum-staging-v$version-$env:BUILD"
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$env:STAGING" | ConvertFrom-Json
+          if (-not $release.draft -or -not $release.prerelease -or $release.tag_name -ne $tag -or
+              $release.target_commitish -ne $main -or $release.assets.Count -ne 1 -or
+              [string]$release.assets[0].id -ne $env:ASSET -or $release.assets[0].name -ne "certum-signed-v$version-$env:BUILD.zip") {
+            throw 'Unexpected staging draft or signed asset.'
+          }
+          $asset = $release.assets[0]
+          if ($asset.size -gt 100MB -or $asset.digest -notmatch '^sha256:[0-9a-f]{64}$') { throw 'Invalid asset size or digest.' }
+          $zip = Join-Path $env:RUNNER_TEMP 'certum-signed.zip'
+          curl.exe --fail --silent --show-error --location -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:ASSET" --output $zip
+          if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne $asset.digest.Substring(7)) { throw 'Downloaded asset digest mismatch.' }
+          python scripts/clickonce_signing.py extract $zip (Join-Path $env:RUNNER_TEMP 'clickonce-signed')
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Download original exact CI build
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ClickOnce-Webserver-unsigned-v${{ steps.gate.outputs.version }}
+          path: ${{ runner.temp }}/clickonce-unsigned
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
+      - name: Verify payloads, manifest hashes and trusted signatures
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.gate.outputs.version }}
+          CERT: ${{ vars.CLICKONCE_CERT_THUMBPRINT }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python scripts/clickonce_signing.py compare (Join-Path $env:RUNNER_TEMP 'clickonce-unsigned') (Join-Path $env:RUNNER_TEMP 'clickonce-signed') "$env:VERSION.0" $env:CLICKONCE_URL
+          ./scripts/verify_signed_clickonce.ps1 -Directory (Join-Path $env:RUNNER_TEMP 'clickonce-signed') -Version "$env:VERSION.0" -InstallUrl $env:CLICKONCE_URL -CertificateThumbprint $env:CERT
+      - name: Upload verified signed web files
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ClickOnce-Webserver-signed-v${{ steps.gate.outputs.version }}
+          path: ${{ runner.temp }}/clickonce-signed
+          if-no-files-found: error
+          retention-days: 30
+
+  deploy-and-draft:
+    if: github.ref == 'refs/heads/main'
+    needs: verify
+    environment: clickonce-production
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Download verified signed artifact from this run only
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: ClickOnce-Webserver-signed-v${{ needs.verify.outputs.version }}
+          path: signed-web
+      - name: Verify source and release availability before changing the server
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          BUILD: ${{ inputs.build_run_id }}
+          STAGING: ${{ inputs.staging_release_id }}
+          ASSET: ${{ inputs.signed_asset_id }}
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/releases/$STAGING" | jq -e --arg tag "certum-staging-v$VERSION-$BUILD" --arg sha "$GITHUB_SHA" --arg asset "$ASSET" '.draft == true and .prerelease == true and .tag_name == $tag and .target_commitish == $sha and (.assets | length) == 1 and (.assets[0].id | tostring) == $asset' > /dev/null
+          tag="v$VERSION"
+          releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r --arg tag "$tag" '.[][] | select(.tag_name == $tag) | .id')"
+          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
+          if [[ -n "$releases" ]] || grep -Fxq "$tag" <<< "$tags"; then
+            echo "::error::Release or tag already exists; no files deployed."
+            exit 1
+          fi
+          python3 scripts/verify_clickonce.py signed-web "$VERSION.0" "$CLICKONCE_URL"
+          python3 scripts/clickonce_release.py notes signed-web "$VERSION" "$GITHUB_SHA" "$BUILD" release-notes.md
+      - name: Deploy signed installation and update files to STRATO
+        shell: bash
+        env:
+          STRATO_HOST: ${{ secrets.STRATO_HOST }}
+          STRATO_USER: ${{ vars.STRATO_USER }}
+          STRATO_SSH_KEY: ${{ secrets.STRATO_SSH_KEY }}
+          STRATO_KNOWN_HOSTS: ${{ secrets.STRATO_KNOWN_HOSTS }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: bash scripts/deploy_clickonce.sh signed-web "$VERSION"
+      - name: Create reviewable draft with only the signed setup EXE
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          cp signed-web/setup.exe ForeverBar-Uploader-Setup.exe
+          url="$(gh release create "v$VERSION" ForeverBar-Uploader-Setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "ForeverBar Uploader $VERSION" --notes-file release-notes.md)"
+          printf '## Signed ClickOnce deployment is live\n\n[Review and publish the Setup-only draft](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove temporary unpublished staging draft after final draft creation
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.verify.outputs.version }}
+          BUILD: ${{ inputs.build_run_id }}
+          STAGING: ${{ inputs.staging_release_id }}
+          ASSET: ${{ inputs.signed_asset_id }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/releases/$STAGING" | jq -e --arg tag "certum-staging-v$VERSION-$BUILD" --arg sha "$GITHUB_SHA" --arg asset "$ASSET" '.draft == true and .prerelease == true and .tag_name == $tag and .target_commitish == $sha and (.assets | length) == 1 and (.assets[0].id | tostring) == $asset' > /dev/null
+          gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/$STAGING"

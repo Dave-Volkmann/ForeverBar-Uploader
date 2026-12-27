@@ -4,7 +4,7 @@ ForeverBar Uploader is a free, open-source Windows desktop application that auto
 
 It is built in C# with .NET 10 and Windows Forms. The uploader detects compatible World of Warcraft installations, processes the addon's existing AFD export blocks and displays server-confirmed import results. Uploading is strictly opt-in.
 
-**Latest published version:** 1.1.0 (unsigned portable prerelease). Version 1.2.0 prepares a ClickOnce installer and automatic program update checks at startup. The Setup-only release and HTTPS deployment workflow is prepared; public signed installers and live updates remain disabled until SignPath and server configuration are complete.
+**Latest published version:** 1.1.0 (unsigned portable prerelease). Version 1.2.0 prepares a ClickOnce installer and automatic program update checks at startup. The Setup-only release and HTTPS deployment workflow is prepared; public signed installers and live updates remain disabled until Certum and server configuration are complete.
 
 [MIT License](LICENSE) · [Privacy Policy](PRIVACY.md) · [Code Signing Policy](CODE_SIGNING.md) · [Releases](https://github.com/Dave-Volkmann/ForeverBar-Uploader/releases)
 
@@ -21,7 +21,7 @@ It is built in C# with .NET 10 and Windows Forms. The uploader detects compatibl
 
 ### Windows installation (planned)
 
-After SignPath approval, new public releases will contain only `ForeverBar-Uploader-Setup.exe`. The installer retrieves the signed files from [Azeroth Forever](https://azeroth-forever.net/) and checks for updates before every application start. The public installer is not available yet.
+After Certum issuance and verification, new public releases will contain only `ForeverBar-Uploader-Setup.exe`. The installer retrieves the signed files from [Azeroth Forever](https://azeroth-forever.net/) and checks for updates before every application start. The public installer is not available yet.
 
 ### Portable Windows build (legacy version)
 
@@ -88,11 +88,11 @@ GitHub Actions builds and tests an **unsigned Windows x64 development candidate*
 ### Prepare a ClickOnce release
 
 1. Update the version in `Directory.Build.props` and the English and German sections of `CHANGELOG.md` before merging to `main`.
-2. Run **Release-Entwurf vorbereiten (ClickOnce)** on `main` in [GitHub Actions](https://github.com/Dave-Volkmann/ForeverBar-Uploader/actions). Unchecked `deploy_signed` builds an unsigned, clean webserver artifact only.
-3. After SignPath approval, configure the protected signing and deployment environments and complete the Windows acceptance tests in [ClickOnce deployment](docs/CLICKONCE.md). Enable `deploy_signed` for the intentional live deployment. Only verified signed files are uploaded to the webserver. The new manifest is activated last.
+2. Run **Release-Entwurf vorbereiten (ClickOnce)** on `main` in [GitHub Actions](https://github.com/Dave-Volkmann/ForeverBar-Uploader/actions). This builds an unsigned, clean webserver artifact only.
+3. After Certum issuance, configure the protected signing/deployment environments and complete the Windows acceptance tests in [ClickOnce deployment](docs/CLICKONCE.md). Sign the exact CI artifact via authenticated SimplySign Desktop and submit it using [Certum setup](docs/CERTUM_SETUP.md). Only verified signed files are uploaded to the webserver. The new manifest is activated last.
 4. Review the GitHub release draft after a successful deployment. Its sole uploaded release asset is `ForeverBar-Uploader-Setup.exe`; the SHA-256 is in the bilingual description. Click **Publish release** only after successful installation testing. Existing releases/tags are never overwritten.
 
-Portable ZIP releases before 1.2.0 remain available as legacy releases. The portable verification build is retained internally; it is no longer the public release workflow. The local Visual Studio profile retains a reserved placeholder URL by default; CI and the release workflow use the stable production HTTPS location, but previews are not installable public releases. See [SignPath setup](docs/SIGNPATH_SETUP.md). Do not disable Windows security protections.
+Portable ZIP releases before 1.2.0 remain available as legacy releases. The portable verification build is retained internally; it is no longer the public release workflow. The local Visual Studio profile retains a reserved placeholder URL by default; CI and the release workflow use the stable production HTTPS location, but previews are not installable public releases. See [Certum setup](docs/CERTUM_SETUP.md). Do not disable Windows security protections.
 
 ## Uninstallation
 
@@ -108,4 +108,4 @@ This repository is licensed under the [MIT License](LICENSE). It covers the uplo
 
 ## Code signing policy
 
-See the [Code Signing Policy](CODE_SIGNING.md) and [Privacy Policy](PRIVACY.md). SignPath Foundation integration is being prepared. No approval or signed release is claimed until actually available.
+See the [Code Signing Policy](CODE_SIGNING.md) and [Privacy Policy](PRIVACY.md). Certum Cloud Code Signing integration is being prepared. No issued certificate or signed release is claimed until verified.

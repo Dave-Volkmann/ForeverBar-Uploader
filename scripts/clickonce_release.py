@@ -73,7 +73,7 @@ Lade ausschließlich **{SETUP_NAME}** herunter und starte die Installation unter
 - Source / Quellcode: {commit}
 - GitHub Actions run: {run}
 - SHA-256 (Setup.exe): {digest}
-- Free code signing provided by SignPath.io, certificate by SignPath Foundation.
+- Code signing certificate issued by Certum.
 - [Code signing policy](https://github.com/Dave-Volkmann/ForeverBar-Uploader/blob/{commit}/CODE_SIGNING.md) · [Privacy / Datenschutz](https://github.com/Dave-Volkmann/ForeverBar-Uploader/blob/{commit}/PRIVACY.md)
 """, encoding="utf-8")
 

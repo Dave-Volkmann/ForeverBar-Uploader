@@ -11,16 +11,18 @@ permissions:
 jobs:
   verify-clickonce:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
-          dotnet-version: '10.0.x'
+          dotnet-version: |
+            8.0.x
+            10.0.x
       - name: Deployment verification tests
-        run: python -m unittest discover -s scripts -p 'test_verify_clickonce.py'
+        run: python -m unittest discover -s scripts -p 'test_*.py'
       - name: Build and verify unsigned ClickOnce installation candidate
         shell: pwsh
         run: ./scripts/build_clickonce.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'foreverbar-clickonce-unsigned') -InstallUrl 'https://azeroth-forever.net/clickonce/foreverbar-uploader/'
@@ -30,6 +32,18 @@ jobs:
           $version = ([xml](Get-Content 'Directory.Build.props' -Raw)).Project.PropertyGroup.Version
           python scripts/stage_clickonce.py (Join-Path $env:RUNNER_TEMP 'foreverbar-clickonce-unsigned') (Join-Path $env:RUNNER_TEMP 'clickonce-web-candidate') "$version.0" 'https://azeroth-forever.net/clickonce/foreverbar-uploader/'
           if ($LASTEXITCODE -ne 0) { throw 'Staging failed' }
+      - name: Test full signing order with an ephemeral test certificate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $version = ([xml](Get-Content 'Directory.Build.props' -Raw)).Project.PropertyGroup.Version
+          $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=ForeverBar CI signing TEST ONLY' -CertStoreLocation 'Cert:\CurrentUser\My' -Provider 'Microsoft Software Key Storage Provider' -NotAfter (Get-Date).AddDays(1)
+          try {
+            ./scripts/sign_clickonce.ps1 -Unsigned (Join-Path $env:RUNNER_TEMP 'clickonce-web-candidate') -Signed (Join-Path $env:RUNNER_TEMP 'clickonce-test-signed') -Version "$version.0" -InstallUrl 'https://azeroth-forever.net/clickonce/foreverbar-uploader/' -CertificateThumbprint $cert.Thumbprint -TestOnly
+          } finally {
+            Remove-Item "Cert:\CurrentUser\My\$($cert.Thumbprint)" -DeleteKey -Force
+          }
       - name: Upload clean unsigned web deployment (not a public installer)
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

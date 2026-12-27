@@ -6,6 +6,7 @@
 
 - Prepared a Visual Studio ClickOnce installation profile for Windows x64, with optional application updates checked before startup.
 - GitHub Actions creates a clean ClickOnce web deployment and prepares the signed Setup-only release workflow. The production server and signing remain gated until configuration and approval.
+- Replaced the planned SignPath integration with Certum/SimplySign: owner-authenticated Windows signing, exact CI-artifact verification and gated web deployment. Actual certificate issuance and acceptance testing are pending.
 - Installed Windows startup uses the stable ClickOnce Start menu link instead of a version-specific executable; portable startup remains unchanged.
 - Existing upload settings, queue and consent remain in the same local directory. Updated privacy documentation.
 
@@ -13,6 +14,7 @@
 
 - Visual-Studio-ClickOnce-Installationsprofil für Windows x64 mit automatischer Prüfung auf optionale Programmupdates vor dem Start vorbereitet.
 - GitHub Actions erzeugt ein bereinigtes ClickOnce-Webpaket und bereitet den signierten Release mit nur einer Setup-Datei vor. Produktivserver und Signierung bleiben bis zur Freigabe und Einrichtung gesperrt.
+- Geplante SignPath-Integration durch Certum/SimplySign ersetzt: lokale Signierung nach Anmeldung, Vergleich mit dem ursprünglichen CI-Artefakt und abgesichertes Web-Deployment. Zertifikatsausstellung und Praxistest stehen noch aus.
 - Windows-Autostart nutzt bei installierten Versionen die feste ClickOnce-Startmenüverknüpfung statt einer versionsabhängigen EXE. Portabler Autostart bleibt unverändert.
 - Bestehende Upload-Einstellungen, Warteschlange und Zustimmung verbleiben im selben lokalen Verzeichnis. Datenschutzhinweise aktualisiert.
 

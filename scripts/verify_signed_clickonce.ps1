@@ -35,6 +35,7 @@ foreach ($path in @($manifest, $application[0].FullName)) {
         $cert.Dispose()
     }
     if (-not $found) { throw "Approved signing certificate not found in manifest: $path" }
+    if (-not $xml.SelectSingleNode("//*[local-name()='Signature']//*[local-name()='Timestamp']")) { throw "Missing manifest timestamp: $path" }
 }
 $temp = Join-Path ([IO.Path]::GetTempPath()) ([Guid]::NewGuid().ToString())
 New-Item -ItemType Directory $temp | Out-Null

@@ -1,29 +1,26 @@
 # Code signing policy
 
-**Status: preparing an application to SignPath Foundation. No SignPath signing approval or signed release is claimed yet.**
+**Status: Certum Open Source Code Signing in the Cloud is being prepared. No Certum certificate or signed production release is claimed yet.**
 
 ## Intended signing provider
 
-Requested provider: [SignPath.io](https://signpath.io/) / [SignPath Foundation](https://signpath.org/). After approval only, releases that have actually been signed by the foundation will carry the statement “Free code signing provided by SignPath.io, certificate by SignPath Foundation”. Until then, all build candidates are unsigned.
+[Certum](https://www.certum.eu/) via SimplySign Desktop. The SignPath Foundation application was declined. The signing private key remains under Certum's cloud key management; the maintainer authenticates on a Windows PC. No signing key, password or MFA secret is stored in the repository or GitHub Actions. Releases that have actually passed certificate/signature verification will identify Certum in the release notes.
 
 ## Project roles
 
-- Author and repository maintainer: [Dave Volkmann](https://github.com/Dave-Volkmann).
-- Review responsibility for contributions and changes to build/signing workflows: repository maintainer.
-- Manual release/signing approver: repository owner Dave Volkmann. A SignPath request must not be approved automatically.
-- Any additional contributors with access to GitHub or SignPath must use MFA; repository owner must enable and verify MFA before connecting SignPath.
-
-Signing credentials must never be placed in source control or distributed with the application. SignPath manages the signing key in its infrastructure; the repository will not store a release signing private key. The SignPath API credential, if needed, will only be stored in a restricted secret after approval. No pull request or fork may access that credential or initiate a signing request.
+- Author, repository maintainer, build/signing review and release approval: [Dave Volkmann](https://github.com/Dave-Volkmann).
+- The maintainer verifies the source build and personally authenticates to authorize signing.
+- Protect main and use restricted release environments and MFA. PRs and forks must never receive signing or production credentials.
 
 ## Source and artifacts
 
 - Source: `https://github.com/Dave-Volkmann/ForeverBar-Uploader`.
-- Build candidates are compiled and tested on GitHub-hosted Windows runners, then uploaded as immutable GitHub Actions artifacts. Release signing will be restricted to approved builds from protected main/release tags, not locally built or externally supplied binaries.
+- Build candidates are compiled and tested on GitHub-hosted Windows runners, then uploaded as immutable GitHub Actions artifacts. Release signing is restricted to successful manually requested builds from current, reviewed main. The signed artifact must match the exact unsigned build except for signatures and related manifest identities/hashes.
 - First-party PE files must share the product name `ForeverBar Uploader` and the product version declared in `Directory.Build.props`. The build verifies those metadata fields.
 - Downloaded unsigned candidates are for development and review only. Public releases must state their signing status clearly; do not ask users to disable Windows security protections.
 - Release notes and download pages must link to this policy and the [privacy notice](PRIVACY.md).
 
-This policy is being prepared to follow the [SignPath Foundation conditions](https://signpath.org/terms). The foundation makes the eligibility decision.
+See [Certum setup](docs/CERTUM_SETUP.md) for the maintained release signing process.
 
 ## Privacy and installation
 
