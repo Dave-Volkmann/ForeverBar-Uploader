@@ -12,7 +12,8 @@ $thumb = $CertificateThumbprint.Replace(' ', '').ToUpperInvariant()
 if ($thumb -notmatch '^[0-9A-F]{40}$') { throw 'Invalid certificate thumbprint.' }
 $cert = Get-Item "Cert:\CurrentUser\My\$thumb"
 if (-not $cert.HasPrivateKey -or $cert.NotAfter -le (Get-Date) -or $cert.NotBefore -gt (Get-Date)) { throw 'Certificate/private key unavailable or expired. Sign in to SimplySign Desktop.' }
-if ('1.3.6.1.5.5.7.3.3' -notin @($cert.EnhancedKeyUsageList | ForEach-Object { $_.ObjectId.Value })) { throw 'Certificate must have the code signing EKU.' }
+$eku = $cert.Extensions | Where-Object { $_.Oid.Value -eq '2.5.29.37' } | Select-Object -First 1
+if (-not $eku -or '1.3.6.1.5.5.7.3.3' -notin @($eku.EnhancedKeyUsages | ForEach-Object { $_.Value })) { throw 'Certificate must have the code signing EKU.' }
 if (Test-Path $Signed) { throw 'Choose a new, empty output directory.' }
 $Unsigned = (Resolve-Path $Unsigned).Path
 $Signed = [IO.Path]::GetFullPath($Signed)
