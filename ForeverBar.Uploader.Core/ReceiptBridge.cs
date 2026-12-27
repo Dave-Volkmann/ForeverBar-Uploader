@@ -43,7 +43,7 @@ public static class ReceiptBridge
         if (!before.StartsWith(Marker + "\n", StringComparison.Ordinal) &&
             !before.StartsWith(Marker + "\r\n", StringComparison.Ordinal)) return false;
         // Only strictly validated hex literals enter Lua; no data from the website is executed.
-        var content = Marker + "\n-- Generated locally; do not edit.\nForeverBarUploadReceipts = {\n" +
+        var content = Marker + "\n-- Generated locally; do not edit.\nif ForeverBarClientSupported == false then return end\nForeverBarUploadReceipts = {\n" +
             string.Concat(confirmedIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)
                 .Select(id => $"    [\"{id}\"] = true,\n")) + "}\n";
         if (before == content) return true;

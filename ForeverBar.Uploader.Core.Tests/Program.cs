@@ -170,7 +170,8 @@ try
     Check(!ReceiptBridge.Publish(bridge, [id1]) && File.ReadAllText(bridge) == "unrelated", "Do not replace unrelated files.");
     File.WriteAllText(bridge, ReceiptBridge.Marker + "\nForeverBarUploadReceipts = {}\n");
     Check(ReceiptBridge.Publish(bridge, ReceiptBridge.ConfirmedIds(transport.Batches, queue)), "Confirmed receipt published.");
-    Check(File.ReadAllText(bridge).Contains(id1) && !File.ReadAllText(bridge).Contains(id2) &&
+    Check(File.ReadAllText(bridge).Contains("if ForeverBarClientSupported == false then return end") &&
+        File.ReadAllText(bridge).Contains(id1) && !File.ReadAllText(bridge).Contains(id2) &&
         File.ReadAllText(savedFile) == transportText, "Only confirmed token in bridge; source untouched.");
     Check(!ReceiptBridge.Publish(bridge, ["invalid-token"]), "Only safe hex token literals.");
     queue.Enqueue(second);
