@@ -1,0 +1,23 @@
+name: ForeverBar Uploader prüfen
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet build ForeverBar-Uploader.sln --configuration Release
+      - run: dotnet run --project ForeverBar.Uploader.Core.Tests --configuration Release --no-build
