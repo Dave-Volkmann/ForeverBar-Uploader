@@ -2,6 +2,11 @@ name: Release-Entwurf vorbereiten
 
 on:
   workflow_dispatch:
+    inputs:
+      refresh_draft_notes:
+        description: 'Nur Beschreibung eines vorhandenen Entwurfs aktualisieren / Refresh existing draft notes only'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.refresh_draft_notes
     uses: ./.github/workflows/check-uploader.yml
 
   draft:
@@ -71,5 +76,37 @@ jobs:
           archive="dist/ForeverBar-Uploader-$tag-win-x64-unsigned.zip"
           url="$(gh release create "$tag" "$archive" "$archive.sha256" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --prerelease \
-            --title "ForeverBar Uploader $VERSION (unsignierte Testversion)" --notes-file dist/release-notes.md)"
+            --title "ForeverBar Uploader $VERSION (Unsigned preview / Unsignierte Testversion)" --notes-file dist/release-notes.md)"
           printf '## Release-Entwurf vorbereitet\n\n[Entwurf prüfen und manuell veröffentlichen](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+
+  refresh-draft:
+    if: github.ref == 'refs/heads/main' && inputs.refresh_draft_notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Nur Beschreibung des bestehenden unsignierten Entwurfs aktualisieren
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import xml.etree.ElementTree as ET; print(ET.parse("Directory.Build.props").findtext("./PropertyGroup/Version"))')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          mkdir -p dist
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" |
+            jq -e --arg tag "v$version" '[.[][] | select(.tag_name == $tag)] | if length == 1 and .[0].draft == true and .[0].prerelease == true then .[0] else error("Expected one unpublished prerelease draft") end' > dist/draft.json
+          python3 scripts/refresh_draft_notes.py dist/draft.json "$version" dist/update.json
+          id="$(jq -er '.id | select(type == "number")' dist/draft.json)"
+          # Recheck that the release and its assets have not changed.
+          gh api "repos/$GITHUB_REPOSITORY/releases/$id" > dist/current-draft.json
+          jq -e --slurpfile original dist/draft.json '.draft == true and .prerelease == true and .tag_name == $original[0].tag_name and .target_commitish == $original[0].target_commitish and .body == $original[0].body and .name == $original[0].name and ([.assets[] | {id,name,size,digest}] | sort_by(.id)) == ([$original[0].assets[] | {id,name,size,digest}] | sort_by(.id))' dist/current-draft.json > /dev/null
+          # Request only name and body. Never touch the tag, target, assets or publication state.
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" --input dist/update.json > dist/updated-draft.json
+          jq -e --slurpfile update dist/update.json --slurpfile original dist/draft.json '.draft == true and .prerelease == true and .tag_name == $original[0].tag_name and .target_commitish == $original[0].target_commitish and .name == $update[0].name and .body == $update[0].body and ([.assets[] | {id,name,size,digest}] | sort_by(.id)) == ([$original[0].assets[] | {id,name,size,digest}] | sort_by(.id))' dist/updated-draft.json > /dev/null
+          printf '## Draft notes updated / Entwurfstext aktualisiert\n\n[Review draft / Entwurf prüfen](%s)\n' "$(jq -r '.html_url' dist/updated-draft.json)" >> "$GITHUB_STEP_SUMMARY"
