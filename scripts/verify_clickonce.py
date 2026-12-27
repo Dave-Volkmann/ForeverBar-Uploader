@@ -32,7 +32,7 @@ def referenced_file(root, relative, mapped=False):
 
 def verify(root, version, url):
     root = Path(root).resolve()
-    referenced_file(root, "setup.exe")
+    setup = referenced_file(root, "setup.exe")
     deployment_path = referenced_file(root, "ForeverBar.Uploader.application")
     deployment = ET.parse(deployment_path).getroot()
     identity = next(e for e in deployment if e.tag.rsplit("}", 1)[-1] == "assemblyIdentity")
@@ -52,18 +52,24 @@ def verify(root, version, url):
                  if e.get("codebase", "").lower().endswith(".manifest")]
     require(len(manifests) == 1, "Application manifest missing or ambiguous")
     app_path = referenced_file(root, manifests[0].get("codebase"))
+    expected_directory = root / "Application Files" / ("ForeverBar.Uploader_" + version.replace(".", "_"))
+    require(app_path.parent == expected_directory, "Unexpected versioned application manifest location")
     app = ET.parse(app_path).getroot()
     payloads = set()
+    paths = {setup, deployment_path, app_path}
     for element in elements(app, "file") + elements(app, "dependentAssembly"):
         rel = element.get("name") if element.tag.rsplit("}", 1)[-1] == "file" else element.get("codebase")
         if rel:
             payload = referenced_file(app_path.parent, rel, mapped=True)
+            require(payload.is_relative_to(app_path.parent), "Payload is outside version directory")
+            paths.add(payload)
             payloads.add(payload.name.removesuffix(".deploy"))
     for name in ("ForeverBar.Uploader.exe", "ForeverBar.Uploader.dll",
                  "ForeverBar.Uploader.Core.dll", "LICENSE", "PRIVACY.md",
                  "CODE_SIGNING.md", "README.md", "CHANGELOG.md"):
         require(name in payloads, f"Expected file is not in the application manifest: {name}")
     print(f"Verified ClickOnce {version}: {len(payloads)} referenced files; updates before startup.")
+    return sorted(paths)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,8 @@
+# Only for the dedicated ClickOnce static directory.
+Options -Indexes
+AddType application/x-ms-application .application
+AddType application/x-ms-manifest .manifest
+AddType application/octet-stream .deploy .exe
+<FilesMatch "\.(application|manifest)$">
+  Header set Cache-Control "no-cache, must-revalidate"
+</FilesMatch>
