@@ -83,9 +83,11 @@ GitHub Actions builds and tests an **unsigned Windows x64 development candidate*
 
 ### Prepare a release
 
-1. Update the version in `Directory.Build.props` and the corresponding section of `CHANGELOG.md` through a pull request to `main`.
+1. Update the version in `Directory.Build.props` and the corresponding `English` and `Deutsch` sections of `CHANGELOG.md` through a pull request to `main`.
 2. In [GitHub Actions](https://github.com/Dave-Volkmann/ForeverBar-Uploader/actions), select **Release-Entwurf vorbereiten** (Prepare release draft), then **Run workflow → main**. The Windows build, tests and package verification run again.
 3. Review the automatically created draft on [GitHub Releases](https://github.com/Dave-Volkmann/ForeverBar-Uploader/releases), including the ZIP, SHA-256 checksum and release notes. Only **Publish release** makes it public. The workflow currently creates an unsigned prerelease draft rather than publishing it automatically. Existing versions are not overwritten.
+
+To update only the bilingual description of an existing unpublished unsigned prerelease draft, run the same workflow with **refresh_draft_notes** enabled. This preserves the original ZIP, checksum, target commit, run ID and draft status; the German changelog must match the original build. It does not publish the release.
 
 Code signing and ClickOnce deployment with a stable HTTPS publication URL are planned following SignPath approval. See [SignPath setup](docs/SIGNPATH_SETUP.md) for details. Do not disable Windows security protections for development candidates.
 

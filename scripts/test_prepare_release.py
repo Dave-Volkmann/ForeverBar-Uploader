@@ -4,7 +4,8 @@ import tempfile
 import unittest
 import zipfile
 
-from prepare_release import prepare
+from prepare_release import prepare, render_notes
+from refresh_draft_notes import draft_update
 
 
 class ReleaseTests(unittest.TestCase):
@@ -14,7 +15,7 @@ class ReleaseTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.archive = self.root / "ForeverBar-Uploader-v1.1.0-win-x64-unsigned.zip"
         self.changelog = self.root / "CHANGELOG.md"
-        self.changelog.write_text("# Änderungen\n\n## 1.1.0\n\n- Aktuelle Änderung\n\n## 1.0.0\n\n- Alt\n", encoding="utf-8")
+        self.changelog.write_text("# Changelog / Änderungen\n\n## 1.1.0\n\n### English\n\n- Current change\n\n### Deutsch\n\n- Aktuelle Änderung\n\n## 1.0.0\n\n### English\n\n- Old\n\n### Deutsch\n\n- Alt\n", encoding="utf-8")
         self.commit = "a" * 40
         self.contents = {name: b"test" for name in (
             "ForeverBar.Uploader.exe", "ForeverBar.Uploader.dll",
@@ -45,6 +46,10 @@ class ReleaseTests(unittest.TestCase):
         )
         notes = (self.root / "release-notes.md").read_text(encoding="utf-8")
         self.assertIn("Aktuelle Änderung", notes)
+        self.assertIn("Current change", notes)
+        self.assertIn("Do not disable Windows security protections.", notes)
+        self.assertIn("Windows-Sicherheitsmechanismen nicht deaktivieren.", notes)
+        self.assertNotIn("- Old", notes)
         self.assertNotIn("- Alt", notes)
         self.assertIn("unsignierte", notes.lower())
         self.assertIn(self.commit, notes)
@@ -80,6 +85,59 @@ class ReleaseTests(unittest.TestCase):
         self.build()
         with self.assertRaisesRegex(ValueError, "No changelog section"):
             self.prepare()
+
+    def test_missing_translation(self):
+        self.changelog.write_text("## 1.1.0\n- Only one language\n", encoding="utf-8")
+        self.build()
+        with self.assertRaisesRegex(ValueError, "must contain English and Deutsch"):
+            self.prepare()
+
+
+class DraftRefreshTests(unittest.TestCase):
+    def setUp(self):
+        self.commit = "a" * 40
+        self.digest = "b" * 64
+        self.source = "## 1.1.0\n\n- Aktuelle Änderung\n"
+        self.current = "## 1.1.0\n\n### English\n\n- Current change\n\n### Deutsch\n\n- Aktuelle Änderung\n"
+        self.release = {
+            "tag_name": "v1.1.0",
+            "draft": True,
+            "prerelease": True,
+            "target_commitish": self.commit,
+            "body": f"- Quellcode / source commit: `{self.commit}`\n- GitHub Actions run: 42\n- SHA-256: `{self.digest}`",
+            "assets": [
+                {"name": "ForeverBar-Uploader-v1.1.0-win-x64-unsigned.zip", "digest": "sha256:" + self.digest},
+                {"name": "ForeverBar-Uploader-v1.1.0-win-x64-unsigned.zip.sha256"},
+            ],
+        }
+
+    def test_refresh_description_only(self):
+        update = draft_update(self.release, "1.1.0", self.current, self.source)
+        self.assertEqual(set(update), {"name", "body"})
+        self.assertIn("Current change", update["body"])
+        self.assertIn("Aktuelle Änderung", update["body"])
+        self.assertIn(self.commit, update["body"])
+        self.assertIn(self.digest, update["body"])
+        self.assertIn("GitHub Actions run: 42", update["body"])
+
+    def test_published_release_rejected(self):
+        self.release["draft"] = False
+        with self.assertRaisesRegex(ValueError, "unpublished"):
+            draft_update(self.release, "1.1.0", self.current, self.source)
+
+    def test_changed_source_changes_rejected(self):
+        with self.assertRaisesRegex(ValueError, "German changelog differs"):
+            draft_update(self.release, "1.1.0", self.current, self.source.replace("Aktuelle", "Andere"))
+
+    def test_wrong_digest_rejected(self):
+        self.release["assets"][0]["digest"] = "sha256:" + "c" * 64
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            draft_update(self.release, "1.1.0", self.current, self.source)
+
+    def test_second_refresh(self):
+        update = draft_update(self.release, "1.1.0", self.current, self.source)
+        self.release.update(update)
+        self.assertEqual(update, draft_update(self.release, "1.1.0", self.current, self.source))
 
 
 if __name__ == "__main__":
