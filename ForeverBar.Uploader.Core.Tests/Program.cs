@@ -29,6 +29,34 @@ try
 }
 catch (InvalidDataException) { }
 
+// Manifest is optional, ordered by explicit Lua indices, and never guessed.
+const string id1 = "00112233445566778899aabbccddeeff";
+const string id2 = "ffeeddccbbaa99887766554433221100";
+var transportText = $$"""
+ForeverBarUploadManifest = {
+    [2] = "{{id2}}:1",
+    [1] = "{{id1}}:1",
+}
+ForeverBarUpload = {
+    [2] = "{{second}}",
+    [1] = "{{block}}",
+}
+""";
+var transport = SavedExports.ReadTransport(new StringReader(transportText));
+Check(transport.Blocks.SequenceEqual([block, second]), "Explicit array indices determine exact block order.");
+Check(transport.Batches.Count == 2 && transport.Batches[0].Id == id1 &&
+    transport.Batches[0].BlockHashes.SequenceEqual([ExportQueue.Hash(block)]) &&
+    transport.Batches[1].BlockHashes.SequenceEqual([ExportQueue.Hash(second)]), "Exact block-to-batch association.");
+var malformedTransport = SavedExports.ReadTransport(new StringReader(transportText.Replace(id1 + ":1", id1 + ":2")));
+Check(malformedTransport.Blocks.Count == 2 && malformedTransport.Batches.Count == 0, "Invalid manifest cannot acknowledge data.");
+Check(SavedExports.ReadTransport(new StringReader(saved)).Batches.Count == 0, "Legacy exports have no cleanup metadata.");
+try
+{
+    SavedExports.ReadTransport(new StringReader(transportText.Replace("[2] = \"" + second, "[1] = \"" + second)));
+    throw new Exception("Duplicate block index accepted.");
+}
+catch (InvalidDataException) { }
+
 // Discovery must prefer the actual addon, handle installation roots and custom paths,
 // never silently pick between equally valid clients, and honor cancellation.
 var discoveryRoot = Path.Combine(Path.GetTempPath(), "foreverbar-discovery-" + Guid.NewGuid());
@@ -125,9 +153,30 @@ try
     queue.Enqueue(legacy);
     Check(queue.SentCount == 2 && queue.PendingCount == 0 &&
         queue.ConfirmedUploads().Count(r => r.Summary is null) == 1, "Legacy receipts still deduplicate.");
+    var completeBatch = new SavedUploadBatch(id1, [ExportQueue.Hash(block), ExportQueue.Hash(second)]);
+    Check(ReceiptBridge.ConfirmedIds([completeBatch], queue).Count == 0, "Partially confirmed batch must not be cleared.");
+    Check(ReceiptBridge.ConfirmedIds(transport.Batches, queue).SequenceEqual([id1]), "Separate confirmed batch is eligible.");
+    Check(ReceiptBridge.ConfirmedIds([transport.Batches[0], new SavedUploadBatch(id1, [ExportQueue.Hash(second)])], queue).Count == 0,
+        "Ambiguous account tokens cannot acknowledge either collection.");
+    // Publishing the receipt changes only the dedicated local bridge; no saved data or addon code.
+    var clientDir = Path.Combine(dir, "client");
+    var savedFile = Path.Combine(clientDir, "WTF", "Account", "sample", "SavedVariables", "ForeverBar.lua");
+    Directory.CreateDirectory(Path.GetDirectoryName(savedFile)!);
+    File.WriteAllText(savedFile, transportText);
+    var bridge = ReceiptBridge.ForSavedFile(savedFile)!;
+    Directory.CreateDirectory(Path.GetDirectoryName(bridge)!);
+    Check(!ReceiptBridge.Publish(bridge, [id1]), "Never create bridge for older addon.");
+    File.WriteAllText(bridge, "unrelated");
+    Check(!ReceiptBridge.Publish(bridge, [id1]) && File.ReadAllText(bridge) == "unrelated", "Do not replace unrelated files.");
+    File.WriteAllText(bridge, ReceiptBridge.Marker + "\nForeverBarUploadReceipts = {}\n");
+    Check(ReceiptBridge.Publish(bridge, ReceiptBridge.ConfirmedIds(transport.Batches, queue)), "Confirmed receipt published.");
+    Check(File.ReadAllText(bridge).Contains(id1) && !File.ReadAllText(bridge).Contains(id2) &&
+        File.ReadAllText(savedFile) == transportText, "Only confirmed token in bridge; source untouched.");
+    Check(!ReceiptBridge.Publish(bridge, ["invalid-token"]), "Only safe hex token literals.");
     queue.Enqueue(second);
     queue.Reject(queue.Pending().Single());
     Check(queue.RejectedCount == 1 && queue.PendingCount == 0, "Rejection retained.");
+    Check(ReceiptBridge.ConfirmedIds([completeBatch], queue).Count == 0, "Rejected block never confirms a batch.");
     queue.RetryRejected();
     Check(queue.PendingCount == 1 && queue.RejectedCount == 0, "Explicit retry restores pending.");
 
@@ -136,6 +185,9 @@ try
     })));
     var rate = await new UploadClient(httpRate, endpoint).SendAsync(second, default);
     Check(rate.Outcome == UploadOutcome.Retry && rate.RetryAfter == TimeSpan.FromMinutes(3), "Retry-After respected.");
+    Check(ReceiptBridge.ConfirmedIds([completeBatch], queue).Count == 0, "Retry never confirms a batch.");
+    queue.Acknowledge(queue.Pending().Single());
+    Check(ReceiptBridge.ConfirmedIds([completeBatch], new ExportQueue(dir)).SequenceEqual([id1]), "All parts confirmed across restart.");
 }
 finally { if (Directory.Exists(dir)) Directory.Delete(dir, true); }
 Console.WriteLine("Uploader smoke tests passed.");

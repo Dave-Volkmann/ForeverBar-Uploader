@@ -26,6 +26,9 @@ public sealed class ExportQueue(string directory)
     public IEnumerable<string> Pending() => Files("*.pending").OrderBy(File.GetLastWriteTimeUtc);
     public int PendingCount => Files("*.pending").Length;
     public int RejectedCount => Files("*.rejected").Length;
+    public bool IsConfirmed(string hash) => hash.Length == 64 &&
+        hash.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') &&
+        File.Exists(PathFor(hash, ".sent"));
     public int SentCount => Files("*.sent").Length;
     public DateTime? LastReceipt => Files("*.sent").Select(File.GetLastWriteTimeUtc)
         .OrderByDescending(t => t).Select(t => (DateTime?)t).FirstOrDefault();

@@ -18,6 +18,7 @@ internal sealed class MainForm : Form
     private readonly Label _confirmed = UploaderTheme.Label("0", UploaderTheme.Green, 18, FontStyle.Bold);
     private readonly Label _rejected = UploaderTheme.Label("0", UploaderTheme.Amber, 18, FontStyle.Bold);
     private readonly Label _last = UploaderTheme.Label("", UploaderTheme.Muted, 9);
+    private readonly Label _cleanupNote = UploaderTheme.Label("Daten werden nach Ausloggen, Spielende oder /reload verfügbar.", UploaderTheme.Muted, 9);
     private readonly Label _receiptState = UploaderTheme.Label("", UploaderTheme.Green, 10, FontStyle.Bold);
     private readonly Label _submittedLeft = UploaderTheme.Label("", UploaderTheme.Bright);
     private readonly Label _submittedRight = UploaderTheme.Label("", UploaderTheme.Bright);
@@ -30,7 +31,7 @@ internal sealed class MainForm : Form
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromMinutes(2) };
     private readonly ExportQueue _queue = new(Path.Combine(Settings.DataDirectory, "outbox"));
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Modified, long Length)> _seen = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Modified, long Length, IReadOnlyList<SavedUploadBatch> Batches)> _seen = new(StringComparer.OrdinalIgnoreCase);
     private Settings _settings = Settings.Load();
     private CancellationTokenSource? _cycle, _discovery;
     private DateTimeOffset _nextAttempt;
@@ -184,10 +185,9 @@ internal sealed class MainForm : Form
         _sync.Margin = new Padding(0, 3, 10, 0); _retry.Margin = new Padding(0, 3, 0, 0);
         actions.Controls.AddRange([_sync, _retry]);
         t.Controls.Add(actions, 0, 4);
-        var note = UploaderTheme.Label("Daten werden nach Ausloggen, Spielende oder /reload verfügbar.", UploaderTheme.Muted, 9);
-        note.AutoSize = false; note.Dock = DockStyle.Fill;
-        note.TextAlign = ContentAlignment.MiddleLeft;
-        t.Controls.Add(note, 0, 5);
+        _cleanupNote.AutoSize = false; _cleanupNote.Dock = DockStyle.Fill;
+        _cleanupNote.TextAlign = ContentAlignment.MiddleLeft;
+        t.Controls.Add(_cleanupNote, 0, 5);
         Controls.Add(t);
     }
 
@@ -463,10 +463,12 @@ internal sealed class MainForm : Form
         _cycle = cycle;
         _browse.Enabled = _search.Enabled = _sync.Enabled = _retry.Enabled = false;
         var path = _settings.WowPath;
+        (int Found, IReadOnlyDictionary<string, IReadOnlyList<SavedUploadBatch>> Batches)? scan = null;
         try
         {
             _status.Text = "Suche nach neuen Exportblöcken…";
-            var found = await Task.Run(() => Collect(path, cycle.Token), cycle.Token);
+            scan = await Task.Run(() => Collect(path, cycle.Token), cycle.Token);
+            var found = scan.Value.Found;
             cycle.Token.ThrowIfCancellationRequested();
             _status.Text = found == 0 ? "Noch keine ForeverBar-Speicherdatei gefunden." : "Suche abgeschlossen.";
             if (DateTimeOffset.UtcNow < _nextAttempt)
@@ -518,6 +520,19 @@ internal sealed class MainForm : Form
         }
         finally
         {
+            if (!_closing && _settings.Enabled && scan is { } collected)
+            {
+                try
+                {
+                    var progress = await Task.Run(() => PublishReceipts(collected.Batches));
+                    if (!_closing && _settings.Enabled)
+                        _cleanupNote.Text = progress;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    if (!_closing) _cleanupNote.Text = "Bestätigte Addon-Daten: Bereinigungsbestätigung folgt beim nächsten Versuch.";
+                }
+            }
             _cycle = null;
             if (!_closing)
             {
@@ -527,9 +542,10 @@ internal sealed class MainForm : Form
         }
     }
 
-    private int Collect(string root, CancellationToken token)
+    private (int Found, IReadOnlyDictionary<string, IReadOnlyList<SavedUploadBatch>> Batches) Collect(string root, CancellationToken token)
     {
         var files = SavedExports.FindFiles(root);
+        var batches = new Dictionary<string, IReadOnlyList<SavedUploadBatch>>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in files)
         {
             token.ThrowIfCancellationRequested();
@@ -537,20 +553,46 @@ internal sealed class MainForm : Form
             {
                 var info = new FileInfo(file);
                 var stamp = (info.LastWriteTimeUtc, info.Length);
-                if (_seen.TryGetValue(file, out var previous) && previous == stamp) continue;
+                if (_seen.TryGetValue(file, out var previous) && previous.Modified == stamp.LastWriteTimeUtc && previous.Length == stamp.Length)
+                {
+                    batches[file] = previous.Batches;
+                    continue;
+                }
                 // A recently written file will be examined on the next timer tick.
                 if (DateTime.UtcNow - stamp.LastWriteTimeUtc < TimeSpan.FromSeconds(2)) continue;
-                foreach (var code in SavedExports.Read(file))
+                var transport = SavedExports.ReadTransport(file);
+                foreach (var code in transport.Blocks)
                 {
                     token.ThrowIfCancellationRequested();
                     _queue.Enqueue(code);
                 }
-                _seen[file] = stamp;
+                _seen[file] = (stamp.LastWriteTimeUtc, stamp.Length, transport.Batches);
+                batches[file] = transport.Batches;
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.DecoderFallbackException)
             { /* Save in progress or unreadable file: do not mark as seen. */ }
         }
-        return files.Count;
+        // Do not keep manifests from an account/installation that was no longer found.
+        foreach (var file in _seen.Keys)
+            if (!files.Contains(file, StringComparer.OrdinalIgnoreCase)) _seen.TryRemove(file, out _);
+        return (files.Count, batches);
+    }
+
+    private string PublishReceipts(IReadOnlyDictionary<string, IReadOnlyList<SavedUploadBatch>> snapshots)
+    {
+        var confirmed = 0;
+        var unavailable = false;
+        foreach (var client in snapshots.Select(entry => (Bridge: ReceiptBridge.ForSavedFile(entry.Key), entry.Value))
+            .Where(entry => entry.Bridge is not null).GroupBy(entry => entry.Bridge!, StringComparer.OrdinalIgnoreCase))
+        {
+            var ids = ReceiptBridge.ConfirmedIds(client.SelectMany(entry => entry.Value), _queue);
+            if (ids.Count == 0) continue;
+            if (ReceiptBridge.Publish(client.Key, ids)) confirmed += ids.Count;
+            else unavailable = true;
+        }
+        if (unavailable) return "Bereinigungsbestätigung noch nicht verfügbar – Daten bleiben erhalten.";
+        if (confirmed > 0) return "Bestätigte Addon-Daten werden beim nächsten vollständigen WoW-Start bereinigt.";
+        return "Daten werden nach Ausloggen, Spielende oder /reload verfügbar.";
     }
 
     private void RefreshCounts()

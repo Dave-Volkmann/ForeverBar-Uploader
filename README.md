@@ -26,6 +26,10 @@ Ausstehende Exportblöcke werden lokal unter %LOCALAPPDATA%/ForeverBarUploader/o
 
 Die Anwendung zeigt für den letzten bestätigten Exportblock die serverseitigen Importzahlen wie beim manuellen Website-Upload an: übermittelte Beobachtungen und tatsächliche neue bzw. ergänzte Einträge. Bereits verarbeitete Exporte werden ausdrücklich gekennzeichnet. Die letzten 100 lokalen Bestätigungen sind im Upload-Verlauf einsehbar; sie enthalten nur Zeit, Duplikatstatus und Zählwerte, keine AFD-Codes. Ältere Bestätigungen bzw. ältere API-Versionen zeigen „Keine Statistik verfügbar“. Für vollständige Statistiken benötigt die Website das Datenbankmodul ab 0.12.189.
 
+## Automatische Bereinigung der Addon-Sammlung
+
+Mit ForeverBar 1.6.9 (inklusive Bereinigungsfunktion) und dem Uploader 1.1.0 werden bestätigte Sammlungen beim nächsten vollständigen WoW-Start automatisch bereinigt. Der Uploader liest dazu ausschließlich zusätzliche lokale Batch-IDs und die unveränderten AFD-Blöcke. Sobald alle Blöcke eines Build-/Sprach-Exports durch eine passende Serverbestätigung abgesichert sind, schreibt er eine kleine lokale Bestätigung in die vom Addon bereitgestellte Datei `Interface/AddOns/ForeverBar/ForeverBarUploadReceipts.lua`. Dabei werden niemals SavedVariables oder Collector-Rohdaten von außen geändert. Das Addon entfernt nur eine exakt unveränderte gespeicherte Sammlung; bei inzwischen neu hinzugekommenen/geänderten Beobachtungen, fehlender Bestätigung oder Fehlern bleibt sie vollständig erhalten und der nächste Export wird erneut geprüft. Bei älteren Addon-Versionen bleibt der Upload funktionsfähig, ohne automatische Bereinigung. Die Bestätigung enthält ausschließlich lokale zufällige IDs, keine AFD-Daten, Accountnamen oder Zugangsdaten.
+
 ## Tests
 
 `dotnet build ForeverBar-Uploader.sln` und `dotnet run --project ForeverBar.Uploader.Core.Tests`.
