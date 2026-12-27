@@ -9,6 +9,8 @@
 - Lokaler Verlauf der letzten 100 bestätigten Exportblöcke; vorhandene Bestätigungen bleiben erhalten.
 - Sichtbare numerische Statuszähler und eindeutiges Erfolgsfeedback.
 - Automatische sichere Addon-Datenbereinigung beim nächsten vollständigen WoW-Start nach Bestätigung sämtlicher zugehöriger Exportblöcke; keine externen Änderungen an SavedVariables.
+- MIT-Lizenz, dokumentierte Datenschutz- und Codesignaturrichtlinien, einheitliche Produktversion und automatisch erzeugter unsignierter Windows-Release-Kandidat; SignPath-Anbindung vorbereitet.
+- Datenschutzinformation vor erstmaliger oder erneuter Aktivierung des Uploads; bestehende Zustimmung bleibt erhalten.
 - Bestehende Einstellungen, freiwillige Upload-Freigabe und AFD-Transportprotokoll bleiben unverändert.
 
 ## 1.0.0
