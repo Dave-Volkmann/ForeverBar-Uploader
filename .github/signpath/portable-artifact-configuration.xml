@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <!-- Configure in SignPath only after the project has been accepted.
+       The GitHub Actions artifact contains the published files at its root. -->
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file-set product-name="ForeverBar Uploader" product-version="${version}">
+      <include path="ForeverBar.Uploader.exe" />
+      <include path="ForeverBar.Uploader.dll" />
+      <include path="ForeverBar.Uploader.Core.dll" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+  </zip-file>
+</artifact-configuration>

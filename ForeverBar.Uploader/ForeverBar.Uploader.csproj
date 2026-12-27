@@ -5,9 +5,7 @@
     <UseWindowsForms>true</UseWindowsForms>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.1.0</Version>
     <ApplicationIcon>Assets\ForeverBar.ico</ApplicationIcon>
-    <Product>ForeverBar Uploader</Product>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets\ForeverBarLogo.png" LogicalName="ForeverBar.Logo" />
@@ -15,5 +13,11 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\ForeverBar.Uploader.Core\ForeverBar.Uploader.Core.csproj" />
+    <!-- Include the license and notices in local Visual Studio publishes too. -->
+    <None Include="..\LICENSE" Link="LICENSE" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\PRIVACY.md" Link="PRIVACY.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\CODE_SIGNING.md" Link="CODE_SIGNING.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\README.md" Link="README.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <None Include="..\CHANGELOG.md" Link="CHANGELOG.md" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

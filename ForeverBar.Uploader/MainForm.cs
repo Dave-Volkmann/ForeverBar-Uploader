@@ -13,6 +13,7 @@ internal sealed class MainForm : Form
     private readonly Button _retry = new() { Text = "Abgelehnte erneut versuchen", AutoSize = true };
     private readonly CheckBox _enabled = new() { Text = "Automatischen Datenupload erlauben", AutoSize = true };
     private readonly CheckBox _startup = new() { Text = "Mit Windows starten", AutoSize = true };
+    private readonly LinkLabel _privacy = new() { Text = "Datenschutz", AutoSize = true, Anchor = AnchorStyles.Right };
     private readonly Label _status = UploaderTheme.Label("Initialisierung…", UploaderTheme.Bright);
     private readonly Label _pending = UploaderTheme.Label("0", UploaderTheme.Gold, 18, FontStyle.Bold);
     private readonly Label _confirmed = UploaderTheme.Label("0", UploaderTheme.Green, 18, FontStyle.Bold);
@@ -66,6 +67,7 @@ internal sealed class MainForm : Form
         _search.Click += async (_, _) => await DiscoverAsync(false);
         _browse.Click += (_, _) => ChooseFolder();
         _enabled.CheckedChanged += (_, _) => ChangeConsent();
+        _privacy.LinkClicked += (_, _) => MessageBox.Show(this, PrivacyNotice, "Datenschutz – ForeverBar Uploader", MessageBoxButtons.OK, MessageBoxIcon.Information);
         _startup.CheckedChanged += (_, _) => ChangeStartup();
         _history.Click += (_, _) => ShowHistory();
         _sync.Click += async (_, _) => await SyncAsync();
@@ -139,7 +141,16 @@ internal sealed class MainForm : Form
         pathRow.Controls.Add(_browse, 2, 0);
         setup.Controls.Add(pathRow, 0, 1);
         UploaderTheme.StyleCheck(_enabled); UploaderTheme.StyleCheck(_startup);
-        setup.Controls.Add(_enabled, 0, 2);
+        var consentRow = UploaderTheme.Table(2, UploaderTheme.Panel);
+        consentRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        consentRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        _privacy.LinkColor = UploaderTheme.Gold;
+        _privacy.ActiveLinkColor = UploaderTheme.Bright;
+        _privacy.VisitedLinkColor = UploaderTheme.Gold;
+        _privacy.Margin = new Padding(6, 5, 0, 0);
+        consentRow.Controls.Add(_enabled, 0, 0);
+        consentRow.Controls.Add(_privacy, 1, 0);
+        setup.Controls.Add(consentRow, 0, 2);
         setup.Controls.Add(_startup, 0, 3);
         setupCard.Controls.Add(setup);
         t.Controls.Add(setupCard, 0, 1);
@@ -406,9 +417,28 @@ internal sealed class MainForm : Form
         return dialog.ShowDialog(this) == DialogResult.OK ? list.SelectedItem as string : null;
     }
 
+    private const string PrivacyNotice =
+        "Bei aktivierter Automatik werden ausschließlich die vom ForeverBar-Addon bereitgestellten AFD-Exportblöcke " +
+        "über HTTPS an azeroth-forever.net übertragen. Der Server erhält dabei auch technisch notwendige Verbindungsdaten (z. B. die IP-Adresse).\n\n" +
+        "Einstellungen, Warteschlange und Importbestätigungen bleiben lokal gespeichert. Nach vollständiger Bestätigung kann " +
+        "eine Bestätigungsdatei im Addon-Ordner aktualisiert werden. Das Addon bereinigt beim nächsten vollständigen WoW-Start " +
+        "nur unveränderte, vollständig bestätigte Sammlungen. SavedVariables werden nicht durch den Uploader umgeschrieben.\n\n" +
+        "Die Automatik ist freiwillig und kann jederzeit deaktiviert werden. Weitere Informationen: PRIVACY.md im öffentlichen " +
+        "ForeverBar-Uploader-Repository und die Datenschutzerklärung auf azeroth-forever.net.";
+
     private void ChangeConsent()
     {
         if (_initializing) return;
+        if (_enabled.Checked && !_settings.Enabled &&
+            MessageBox.Show(this, PrivacyNotice + "\n\nAutomatischen Upload jetzt erlauben?",
+                "Datenschutz – Datenupload erlauben", MessageBoxButtons.YesNo, MessageBoxIcon.Information,
+                MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+        {
+            _initializing = true;
+            _enabled.Checked = false;
+            _initializing = false;
+            return;
+        }
         if (!_enabled.Checked) _cycle?.Cancel();
         try
         {

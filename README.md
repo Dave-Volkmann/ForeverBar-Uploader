@@ -2,7 +2,9 @@
 
 Eigenständiges Visual-Studio-Projekt (C#, .NET 10, Windows Forms). Benötigt Visual Studio mit .NET-Desktopentwicklung und dem .NET 10 SDK (Visual Studio 2026 oder kompatibel).
 
-**Status:** Entwicklungsstand 1.1.0. Der erste reale Upload wurde erfolgreich bestätigt. Es gibt noch keinen veröffentlichten Installer.
+**Status:** Entwicklungsstand 1.1.0. Der erste reale Upload wurde erfolgreich bestätigt. Es gibt noch keinen veröffentlichten Installer; SignPath Foundation wird für Codesignierung vorbereitet.
+
+[MIT-Lizenz](LICENSE) · [Datenschutz / Privacy](PRIVACY.md) · [Code signing policy](CODE_SIGNING.md)
 
 ## Start
 
@@ -12,7 +14,7 @@ Eigenständiges Visual-Studio-Projekt (C#, .NET 10, Windows Forms). Benötigt Vi
 4. Die freiwillige Datensammlung im ForeverBar-Addon einschalten; im Uploader den automatischen Datenupload separat erlauben.
 5. Nach einem normalen Logout oder /reload schreibt das Addon den Export auf die Festplatte. Der Uploader prüft alle 30 Sekunden, auch minimiert im Infobereich.
 
-Die Website muss die API v1 unter https://azeroth-forever.net/api/foreverbar/v1/upload bereitstellen und die bestehende Importberechtigung für die vorgesehenen Benutzer besitzen. Der Uploader sendet nur einen bereits erstellten AFD-Code je POST (AFD2, bei fehlender Client-Kompression AFD1). Er dekodiert weder AFD noch Lua und überträgt weder vollständige SavedVariables noch WoW-Konto-/Charakternamen. Keine Änderungen an Spiel oder Speicherdateien.
+Die Website muss die API v1 unter https://azeroth-forever.net/api/foreverbar/v1/upload bereitstellen und die bestehende Importberechtigung für die vorgesehenen Benutzer besitzen. Der Uploader sendet nur einen bereits erstellten AFD-Code je POST (AFD2, bei fehlender Client-Kompression AFD1). Er dekodiert weder AFD noch Lua und überträgt weder vollständige SavedVariables noch WoW-Konto-/Charakternamen. Keine Änderungen am Spielclient oder an SavedVariables durch den Uploader; nur die unten beschriebene lokale Addon-Bestätigungsdatei kann aktualisiert werden.
 
 ## Ordnererkennung
 
@@ -37,4 +39,22 @@ Die Tests nutzen simulierte HTTP-Antworten, niemals die Live-Datenbank. Die Ordn
 
 ## Verteilung
 
-Noch kein Installer und keine automatische Aktualisierung. Später über Visual Studio veröffentlichen (z. B. ClickOnce mit HTTPS-Veröffentlichungsort und signierten Artefakten), dabei Updateprüfung vor dem Start konfigurieren. WoW-Addons können eine Website nicht selbst per HTTP abfragen; ihre gesonderte Versionserkennung bleibt bestehen.
+Noch kein veröffentlichter Installer und keine automatische Aktualisierung. GitHub Actions baut und testet einen **unsignierten Windows-x64-Entwicklungskandidaten** (benötigt .NET 10 Desktop Runtime x64). Er ist unter den Artefakten des jeweiligen Workflow-Laufs verfügbar. Ein Artefakt ist noch kein öffentliches GitHub-Release. Code-Signing und ClickOnce mit einem festen HTTPS-Veröffentlichungsort sind nach Genehmigung durch SignPath geplant; siehe [SignPath-Vorbereitung](docs/SIGNPATH_SETUP.md). Keine Windows-Sicherheitsmechanismen für Entwicklungskandidaten deaktivieren.
+
+## Deinstallation
+
+1. Automatischen Upload und „Mit Windows starten“ deaktivieren. Über das Symbol im Infobereich **Beenden** wählen.
+2. Bei der portablen Version den entpackten Programmordner entfernen. Sobald ein ClickOnce-Installer existiert, die installierte Anwendung über Windows **Einstellungen → Apps → Installierte Apps** deinstallieren.
+3. Optional: `%LOCALAPPDATA%/ForeverBarUploader` manuell entfernen, **nur wenn** die lokale Warteschlange (auch noch nicht übertragene Beobachtungen), Einstellungen und Bestätigungen nicht mehr benötigt werden. Dies entfernt keine Daten von der Webseite und löscht nicht das Addon.
+
+## Uninstallation
+
+Disable automatic upload and Windows startup in the application, then select **Beenden** (Exit) from its notification-area menu. Remove the extracted application folder for portable builds, or uninstall a future ClickOnce installation through Windows Settings → Apps → Installed apps. Optionally remove `%LOCALAPPDATA%/ForeverBarUploader` only if you no longer need its local queued data (including unsubmitted blocks), settings and receipts. This does not delete imported website observations or uninstall the addon.
+
+## Lizenz / License
+
+Dieses Repository unterliegt der [MIT-Lizenz](LICENSE). Sie betrifft den Uploader mit seinen eigenen Quelltexten und Assets, nicht die getrennten Repositories des ForeverBar-Addons oder der Webseite. Marken und Drittanbieter-Runtime bleiben ihren jeweiligen Rechteinhabern bzw. Lizenzbedingungen unterstellt.
+
+## Code signing policy
+
+[Code signing policy](CODE_SIGNING.md) — SignPath Foundation is being prepared. No approval or signed release is claimed until actually available. [Privacy / Datenschutz](PRIVACY.md).

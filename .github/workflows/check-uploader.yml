@@ -16,8 +16,47 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5
         with:
           dotnet-version: '10.0.x'
       - run: dotnet build ForeverBar-Uploader.sln --configuration Release
       - run: dotnet run --project ForeverBar.Uploader.Core.Tests --configuration Release --no-build
+      - name: Unsigned Windows x64 release candidate
+        id: package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = ([xml](Get-Content 'Directory.Build.props' -Raw)).Project.PropertyGroup.Version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version' }
+          $publish = Join-Path $env:RUNNER_TEMP 'foreverbar-uploader-unsigned'
+          dotnet publish ForeverBar.Uploader/ForeverBar.Uploader.csproj --configuration Release --runtime win-x64 --self-contained false --output $publish -p:ContinuousIntegrationBuild=true -p:DebugType=none -p:DebugSymbols=false
+          if ($LASTEXITCODE -ne 0) { throw 'Publish failed' }
+          $files = @('ForeverBar.Uploader.exe', 'ForeverBar.Uploader.dll', 'ForeverBar.Uploader.Core.dll')
+          foreach ($file in $files) {
+            $info = (Get-Item (Join-Path $publish $file)).VersionInfo
+            if ($info.ProductName -ne 'ForeverBar Uploader' -or $info.ProductVersion -ne $version) {
+              throw "Unexpected metadata for ${file}: $($info.ProductName) $($info.ProductVersion)"
+            }
+            if ((Get-AuthenticodeSignature (Join-Path $publish $file)).Status -ne 'NotSigned') {
+              throw "Unexpected signature on unsigned candidate: $file"
+            }
+          }
+          Copy-Item LICENSE, README.md, PRIVACY.md, CODE_SIGNING.md, CHANGELOG.md -Destination $publish
+          @(
+            'Signing status: UNSIGNED development candidate'
+            "Version: $version"
+            "Commit: $env:GITHUB_SHA"
+            "GitHub Actions run: $env:GITHUB_RUN_ID"
+            'Runtime: Windows x64; .NET 10 Desktop Runtime required'
+            "SDK: $(dotnet --version)"
+          ) | Set-Content -Path (Join-Path $publish 'BUILD-INFO.txt') -Encoding utf8
+          "directory=$publish" >> $env:GITHUB_OUTPUT
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Upload unsigned candidate (no publication/signing)
+        id: artifact
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ForeverBar-Uploader-v${{ steps.package.outputs.version }}-win-x64-unsigned
+          path: ${{ steps.package.outputs.directory }}
+          if-no-files-found: error
+          retention-days: 30
