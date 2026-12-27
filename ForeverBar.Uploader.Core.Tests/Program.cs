@@ -8,6 +8,21 @@ static void Check(bool condition, string message)
 {
     if (!condition) throw new Exception(message);
 }
+// ClickOnce startup must use the installed application reference, not the cache exe.
+Check(StartupCommand.IsClickOnce("True") && !StartupCommand.IsClickOnce(null) &&
+    !StartupCommand.IsClickOnce("false"), "ClickOnce launcher environment flag.");
+var startupPrograms = Path.Combine(Path.GetTempPath(), "Programs");
+var startupWindows = Path.Combine(Path.GetTempPath(), "Windows");
+var startupExe = Path.Combine(Path.GetTempPath(), "ForeverBar.Uploader.exe");
+var startupShortcut = Path.Combine(startupPrograms, StartupCommand.Publisher, StartupCommand.Product + ".appref-ms");
+var startupExplorer = Path.Combine(startupWindows, "explorer.exe");
+Check(StartupCommand.Create(false, startupExe, startupPrograms, startupWindows, _ => false) ==
+    $"\"{startupExe}\" --tray", "Portable startup is unchanged.");
+Check(StartupCommand.Create(true, startupExe, startupPrograms, startupWindows,
+    p => p == startupShortcut || p == startupExplorer) == $"\"{startupExplorer}\" \"{startupShortcut}\"",
+    "ClickOnce starts through the stable Start menu link.");
+Check(StartupCommand.Create(true, startupExe, startupPrograms, startupWindows, _ => false) is null,
+    "Missing shortcut must never fall back to the ClickOnce cached executable.");
 var saved = """
 ForeverBarCollectorDB = {
     ["code"] = "AFD2:1:YQ==:END",
