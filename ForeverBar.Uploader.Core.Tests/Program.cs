@@ -92,11 +92,39 @@ try
         Content = new StringContent($"{{\"accepted\":true,\"sha256\":\"{ExportQueue.Hash(block)}\",\"duplicate\":true}}", Encoding.UTF8, "application/json")
     })));
     upload = new UploadClient(httpSuccess, endpoint);
-    Check((await upload.SendAsync(block, default)).Outcome == UploadOutcome.Accepted, "Matching duplicate receipt accepted.");
-    queue.Acknowledge(pending);
+    var old = await upload.SendAsync(block, default);
+    Check(old.Outcome == UploadOutcome.Accepted && old.Receipt?.Duplicate == true && old.Receipt.Summary is null,
+        "Old API receipt is confirmed without invented statistics.");
+    const string summary = """{"submitted":{"quests":12,"items":2,"npcs":3,"instances":4,"flights":5,"stops":6,"travel":7,"merchant_offers":8},"changes":{"created":9,"enriched":10,"new_stops":2,"new_travel":3,"new_flights":4}}""";
+    async Task<UploadResult> WithSummary(string stats, bool duplicate = false)
+    {
+        using var simulatedHttp = new HttpClient(new FakeHandler(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) {
+            Content = new StringContent("{\"accepted\":true,\"sha256\":\"" + ExportQueue.Hash(block) +
+                "\",\"duplicate\":" + (duplicate ? "true" : "false") + ",\"summary\":" + stats + "}", Encoding.UTF8, "application/json")
+        })));
+        return await new UploadClient(simulatedHttp, endpoint).SendAsync(block, default);
+    }
+    var confirmed = await WithSummary(summary);
+    Check(confirmed.Outcome == UploadOutcome.Accepted &&
+        confirmed.Receipt?.Summary?.Submitted == new SubmittedCounts(12,2,3,4,5,6,7,8) &&
+        confirmed.Receipt.Summary.Changes == new ChangeCounts(9,10,2,3,4), "Server statistics parsed exactly.");
+    var malformed = await WithSummary(summary.Replace("\"quests\":12", "\"quests\":-1"));
+    Check(malformed.Outcome == UploadOutcome.Accepted && malformed.Receipt?.Summary is null, "Invalid statistics never invented.");
+    var duplicate = await WithSummary(summary.Replace("\"created\":9,\"enriched\":10,\"new_stops\":2,\"new_travel\":3,\"new_flights\":4",
+        "\"created\":0,\"enriched\":0,\"new_stops\":0,\"new_travel\":0,\"new_flights\":0"), true);
+    Check(duplicate.Receipt?.Duplicate == true && duplicate.Receipt.Summary?.Changes == new ChangeCounts(0,0,0,0,0), "Duplicate has no new changes.");
+    queue.Acknowledge(pending, confirmed.Receipt);
+    Check(new ExportQueue(dir).ConfirmedUploads().Single() == confirmed.Receipt, "Receipt survives restart.");
+    Check(!File.ReadAllText(Directory.GetFiles(dir, "*.sent").Single()).Contains(block), "Receipts contain no raw export.");
     queue.Enqueue(block);
     Check(queue.PendingCount == 0 && queue.SentCount == 1, "No resend after successful receipt.");
 
+    // Legacy marker remains counted, with unknown statistics, and is never resent.
+    const string legacy = "AFD1:YWJj";
+    File.WriteAllText(Path.Combine(dir, ExportQueue.Hash(legacy) + ".sent"), "");
+    queue.Enqueue(legacy);
+    Check(queue.SentCount == 2 && queue.PendingCount == 0 &&
+        queue.ConfirmedUploads().Count(r => r.Summary is null) == 1, "Legacy receipts still deduplicate.");
     queue.Enqueue(second);
     queue.Reject(queue.Pending().Single());
     Check(queue.RejectedCount == 1 && queue.PendingCount == 0, "Rejection retained.");

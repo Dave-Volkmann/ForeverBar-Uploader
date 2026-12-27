@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 
 namespace ForeverBar.Uploader.Core;
 
@@ -37,13 +38,43 @@ public sealed class ExportQueue(string directory)
         return code;
     }
 
-    public void Acknowledge(string path)
+    public void Acknowledge(string path, UploadReceipt? receipt = null)
     {
         var hash = Path.GetFileNameWithoutExtension(path);
-        // Persist an empty receipt before removing data. A crash can at worst cause a safe retry.
+        // Commit the receipt before removing the pending block. Preserve any previous confirmation.
         var marker = PathFor(hash, ".sent");
-        File.WriteAllText(marker, "");
+        if (!File.Exists(marker))
+        {
+            var temp = PathFor(hash, ".sent.tmp");
+            File.WriteAllText(temp, JsonSerializer.Serialize(receipt ?? new UploadReceipt(DateTimeOffset.UtcNow, null, null)), new UTF8Encoding(false));
+            File.Move(temp, marker, false);
+        }
         File.Delete(path);
+    }
+
+    public IReadOnlyList<UploadReceipt> ConfirmedUploads(int limit = 100) =>
+        Files("*.sent").OrderByDescending(File.GetLastWriteTimeUtc).Take(Math.Max(0, limit))
+            .Select(ReadReceipt).ToArray();
+
+    private static UploadReceipt ReadReceipt(string marker)
+    {
+        var fallback = new UploadReceipt(new DateTimeOffset(File.GetLastWriteTimeUtc(marker)), null, null);
+        try
+        {
+            var length = new FileInfo(marker).Length;
+            if (length == 0 || length > 16384) return fallback;
+            var receipt = JsonSerializer.Deserialize<UploadReceipt>(File.ReadAllText(marker));
+            if (receipt is null || receipt.ConfirmedAt == default) return fallback;
+            if (receipt.Summary is { } s && (s.Submitted is null || s.Changes is null ||
+                new[] { s.Submitted.Quests, s.Submitted.Items, s.Submitted.Npcs, s.Submitted.Instances, s.Submitted.Flights,
+                    s.Submitted.Stops, s.Submitted.Travel, s.Submitted.MerchantOffers, s.Changes.Created,
+                    s.Changes.Enriched, s.Changes.NewStops, s.Changes.NewTravel, s.Changes.NewFlights }.Any(n => n < 0)))
+                return receipt with { Summary = null };
+            return receipt;
+        }
+        catch (JsonException) { return fallback; }
+        catch (IOException) { return fallback; }
+        catch (UnauthorizedAccessException) { return fallback; }
     }
 
     public void Reject(string path) => File.Move(path, Path.ChangeExtension(path, ".rejected"), true);

@@ -18,6 +18,11 @@ internal sealed class MainForm : Form
     private readonly Label _confirmed = UploaderTheme.Label("0", UploaderTheme.Green, 18, FontStyle.Bold);
     private readonly Label _rejected = UploaderTheme.Label("0", UploaderTheme.Amber, 18, FontStyle.Bold);
     private readonly Label _last = UploaderTheme.Label("", UploaderTheme.Muted, 9);
+    private readonly Label _receiptState = UploaderTheme.Label("", UploaderTheme.Green, 10, FontStyle.Bold);
+    private readonly Label _submittedLeft = UploaderTheme.Label("", UploaderTheme.Bright);
+    private readonly Label _submittedRight = UploaderTheme.Label("", UploaderTheme.Bright);
+    private readonly Label _dbChanges = UploaderTheme.Label("", UploaderTheme.Bright);
+    private readonly Button _history = new() { Text = "Upload-Verlauf…", AutoSize = true };
     private readonly Icon _brandIcon = UploaderTheme.LoadIcon();
     private readonly Image _brandLogo = UploaderTheme.LoadLogo();
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 30_000 };
@@ -41,8 +46,8 @@ internal sealed class MainForm : Form
         BackColor = UploaderTheme.Background;
         ForeColor = UploaderTheme.Bright;
         Icon = _brandIcon;
-        ClientSize = new Size(750, 540);
-        MinimumSize = SizeFromClientSize(new Size(710, 540));
+        ClientSize = new Size(780, 788);
+        MinimumSize = SizeFromClientSize(new Size(740, 788));
         HandleCreated += (_, _) => UploaderTheme.DarkTitleBar(this);
         BuildLayout();
 
@@ -61,6 +66,7 @@ internal sealed class MainForm : Form
         _browse.Click += (_, _) => ChooseFolder();
         _enabled.CheckedChanged += (_, _) => ChangeConsent();
         _startup.CheckedChanged += (_, _) => ChangeStartup();
+        _history.Click += (_, _) => ShowHistory();
         _sync.Click += async (_, _) => await SyncAsync();
         _retry.Click += async (_, _) => {
             if (_cycle is not null || _discovery is not null) return;
@@ -91,7 +97,8 @@ internal sealed class MainForm : Form
         t.Padding = new Padding(18);
         t.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
         t.RowStyles.Add(new RowStyle(SizeType.Absolute, 170));
-        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 160));
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 172));
+        t.RowStyles.Add(new RowStyle(SizeType.Absolute, 232));
         t.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
         t.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -138,45 +145,172 @@ internal sealed class MainForm : Form
 
         var statusCard = new UploaderTheme.Card();
         var statusTable = UploaderTheme.Table(1, UploaderTheme.Panel);
-        foreach (var height in new[] { 20, 32, 51, 22 }) statusTable.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        foreach (var height in new[] { 20, 32, 56, 22 }) statusTable.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
         statusTable.Controls.Add(UploaderTheme.Label("Upload-Status", UploaderTheme.Gold, 11, FontStyle.Bold), 0, 0);
         _status.AutoSize = false; _status.Dock = DockStyle.Fill;
         _status.TextAlign = ContentAlignment.MiddleLeft;
         _status.TextChanged += (_, _) =>
         {
-            _status.ForeColor = _status.Text.StartsWith("Keine ausstehenden", StringComparison.Ordinal)
+            _status.ForeColor = (_status.Text.StartsWith("Keine ausstehenden", StringComparison.Ordinal) ||
+                _status.Text.StartsWith("Upload erfolgreich", StringComparison.Ordinal))
                 ? UploaderTheme.Green : _status.Text.StartsWith("Pausiert", StringComparison.Ordinal) ||
                 _status.Text.StartsWith("Momentan", StringComparison.Ordinal) ||
-                _status.Text.StartsWith("Einige", StringComparison.Ordinal) ? UploaderTheme.Amber : UploaderTheme.Bright;
+                _status.Text.StartsWith("Einige", StringComparison.Ordinal) ||
+                _status.Text.StartsWith("Upload nicht", StringComparison.Ordinal) ||
+                _status.Text.StartsWith("Warte auf", StringComparison.Ordinal) ? UploaderTheme.Amber : UploaderTheme.Bright;
         };
         statusTable.Controls.Add(_status, 0, 1);
         var meters = UploaderTheme.Table(3, UploaderTheme.Panel);
+        meters.RowCount = 2;
+        meters.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+        meters.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
         for (var i = 0; i < 3; i++) meters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f / 3));
         void AddMeter(int column, string title, Label value)
         {
-            var meter = UploaderTheme.Table(1, UploaderTheme.Panel);
-            meter.RowStyles.Add(new RowStyle(SizeType.Absolute, 18));
-            meter.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            meter.Controls.Add(UploaderTheme.Label(title, UploaderTheme.Muted, 9), 0, 0);
-            meter.Controls.Add(value, 0, 1);
-            meters.Controls.Add(meter, column, 0);
+            value.AutoSize = false; value.Dock = DockStyle.Fill;
+            value.TextAlign = ContentAlignment.MiddleLeft;
+            meters.Controls.Add(UploaderTheme.Label(title, UploaderTheme.Muted, 9), column, 0);
+            meters.Controls.Add(value, column, 1);
         }
         AddMeter(0, "Wartend", _pending); AddMeter(1, "Bestätigt", _confirmed); AddMeter(2, "Abgelehnt", _rejected);
         statusTable.Controls.Add(meters, 0, 2);
         statusTable.Controls.Add(_last, 0, 3);
         statusCard.Controls.Add(statusTable);
         t.Controls.Add(statusCard, 0, 2);
+        t.Controls.Add(BuildReceiptCard(), 0, 3);
 
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty, BackColor = UploaderTheme.Background };
         UploaderTheme.StyleButton(_sync, true); UploaderTheme.StyleButton(_retry);
         _sync.Margin = new Padding(0, 3, 10, 0); _retry.Margin = new Padding(0, 3, 0, 0);
         actions.Controls.AddRange([_sync, _retry]);
-        t.Controls.Add(actions, 0, 3);
+        t.Controls.Add(actions, 0, 4);
         var note = UploaderTheme.Label("Daten werden nach Ausloggen, Spielende oder /reload verfügbar.", UploaderTheme.Muted, 9);
         note.AutoSize = false; note.Dock = DockStyle.Fill;
         note.TextAlign = ContentAlignment.MiddleLeft;
-        t.Controls.Add(note, 0, 4);
+        t.Controls.Add(note, 0, 5);
         Controls.Add(t);
+    }
+
+    private Control BuildReceiptCard()
+    {
+        var card = new UploaderTheme.Card();
+        var layout = UploaderTheme.Table(3, UploaderTheme.Panel);
+        layout.RowCount = 4;
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 27));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28));
+        layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 45));
+        foreach (var height in new[] { 36, 27, 24, 108 })
+            layout.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
+        var title = UploaderTheme.Label("Details zum letzten Exportblock", UploaderTheme.Gold, 11, FontStyle.Bold);
+        layout.Controls.Add(title, 0, 0); layout.SetColumnSpan(title, 2);
+        UploaderTheme.StyleButton(_history);
+        _history.Anchor = AnchorStyles.Right;
+        _history.Margin = Padding.Empty;
+        layout.Controls.Add(_history, 2, 0);
+        _receiptState.AutoSize = false; _receiptState.Dock = DockStyle.Fill;
+        _receiptState.TextAlign = ContentAlignment.MiddleLeft;
+        layout.Controls.Add(_receiptState, 0, 1); layout.SetColumnSpan(_receiptState, 3);
+        var submittedTitle = UploaderTheme.Label("Übermittelte Beobachtungen", UploaderTheme.Gold, 10, FontStyle.Bold);
+        layout.Controls.Add(submittedTitle, 0, 2); layout.SetColumnSpan(submittedTitle, 2);
+        layout.Controls.Add(UploaderTheme.Label("Änderungen in der Datenbank", UploaderTheme.Gold, 10, FontStyle.Bold), 2, 2);
+        foreach (var label in new[] { _submittedLeft, _submittedRight, _dbChanges })
+        {
+            label.AutoSize = false; label.Dock = DockStyle.Fill;
+            label.TextAlign = ContentAlignment.TopLeft;
+        }
+        layout.Controls.Add(_submittedLeft, 0, 3);
+        layout.Controls.Add(_submittedRight, 1, 3);
+        layout.Controls.Add(_dbChanges, 2, 3);
+        card.Controls.Add(layout);
+        return card;
+    }
+
+    private static string ReceiptState(UploadReceipt receipt) => receipt.Duplicate == true
+        ? "Bereits verarbeitet – Upload bestätigt."
+        : "Upload erfolgreich bestätigt.";
+
+    private static string[] SubmittedLines(UploadSummary summary)
+    {
+        var s = summary.Submitted;
+        return new[] { (s.Quests, "Quests"), (s.Items, "Gegenstände"), (s.Npcs, "NPCs und Gegner"),
+            (s.Instances, "Instanzen"), (s.Flights, "Flugbeobachtungen"), (s.Stops, "Haltestellenvorschläge"),
+            (s.Travel, "Reisebeobachtungen"), (s.MerchantOffers, "Händlerangebote") }
+            .Where(item => item.Item1 > 0).Select(item => $"{item.Item1:N0} {item.Item2}").ToArray();
+    }
+
+    private static string ChangeText(UploadReceipt receipt)
+    {
+        if (receipt.Summary is not { } summary) return "Keine Statistik verfügbar.";
+        if (receipt.Duplicate == true) return "Bereits importiert.\r\nKeine neuen Änderungen.";
+        var c = summary.Changes;
+        var lines = new[] { (c.Created, "neue Einträge"), (c.Enriched, "ergänzte Einträge"),
+            (c.NewStops, "neue Haltestellenvorschläge (ungeprüft)"), (c.NewTravel, "neue Reisebeobachtungen"),
+            (c.NewFlights, "neue Flugbeobachtungen") }
+            .Where(item => item.Item1 > 0).Select(item => $"{item.Item1:N0} {item.Item2}").ToArray();
+        return lines.Length > 0 ? string.Join(Environment.NewLine, lines) : "Keine neuen oder ergänzten Einträge.";
+    }
+
+    private void RefreshReceipt(UploadReceipt? receipt)
+    {
+        _history.Enabled = receipt is not null;
+        _receiptState.ForeColor = receipt is null ? UploaderTheme.Muted : UploaderTheme.Green;
+        _receiptState.Text = receipt is null ? "Noch kein Upload bestätigt." : ReceiptState(receipt);
+        _submittedRight.Text = "";
+        if (receipt?.Summary is not { } summary)
+        {
+            _submittedLeft.Text = receipt is null ? "–" : "Keine Statistik verfügbar.";
+            _dbChanges.Text = receipt is null ? "–" : "Keine Statistik verfügbar.";
+            return;
+        }
+        var lines = SubmittedLines(summary);
+        var split = (lines.Length + 1) / 2;
+        _submittedLeft.Text = lines.Length == 0 ? "Keine Beobachtungen." : string.Join(Environment.NewLine, lines.Take(split));
+        _submittedRight.Text = string.Join(Environment.NewLine, lines.Skip(split));
+        _dbChanges.Text = ChangeText(receipt);
+    }
+
+    private void ShowHistory()
+    {
+        IReadOnlyList<UploadReceipt> receipts;
+        try { receipts = _queue.ConfirmedUploads(); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { _status.Text = "Upload-Verlauf derzeit nicht verfügbar."; return; }
+        using var dialog = new Form { Text = "Upload-Verlauf – letzte 100 Bestätigungen",
+            StartPosition = FormStartPosition.CenterParent, ClientSize = new Size(660, 540),
+            MinimumSize = new Size(540, 450), BackColor = UploaderTheme.Background,
+            ForeColor = UploaderTheme.Bright, Icon = _brandIcon, Font = Font, MinimizeBox = false };
+        dialog.HandleCreated += (_, _) => UploaderTheme.DarkTitleBar(dialog);
+        var layout = UploaderTheme.Table(1, UploaderTheme.Background);
+        layout.Padding = new Padding(15);
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 24));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 130));
+        layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        layout.Controls.Add(UploaderTheme.Label("Bestätigte Exportblöcke", UploaderTheme.Gold, 11, FontStyle.Bold), 0, 0);
+        var list = new ListBox { Dock = DockStyle.Fill, BackColor = UploaderTheme.Input,
+            ForeColor = UploaderTheme.Bright, IntegralHeight = false, AccessibleName = "Bestätigte Exportblöcke" };
+        foreach (var receipt in receipts)
+            list.Items.Add($"{receipt.ConfirmedAt.ToLocalTime():g} – {(receipt.Duplicate == true ? "Bereits verarbeitet" : "Bestätigt")}");
+        var details = new TextBox { Dock = DockStyle.Fill, Multiline = true, ReadOnly = true,
+            ScrollBars = ScrollBars.Vertical, BackColor = UploaderTheme.Panel, ForeColor = UploaderTheme.Bright,
+            BorderStyle = BorderStyle.FixedSingle, AccessibleName = "Importstatistik" };
+        list.SelectedIndexChanged += (_, _) =>
+        {
+            if (list.SelectedIndex < 0) return;
+            var receipt = receipts[list.SelectedIndex];
+            string[] submitted = receipt.Summary is { } summary ? SubmittedLines(summary) : ["Keine Statistik verfügbar."];
+            details.Text = ReceiptState(receipt) + "\r\n\r\nÜbermittelte Beobachtungen:\r\n" +
+                (submitted.Length == 0 ? "Keine Beobachtungen." : string.Join(Environment.NewLine, submitted)) +
+                "\r\n\r\nÄnderungen in der Datenbank:\r\n" + ChangeText(receipt);
+        };
+        var close = new Button { Text = "Schließen", AutoSize = true, DialogResult = DialogResult.OK,
+            Anchor = AnchorStyles.Right };
+        UploaderTheme.StyleButton(close);
+        layout.Controls.Add(list, 0, 1); layout.Controls.Add(details, 0, 2);
+        layout.Controls.Add(close, 0, 3);
+        dialog.Controls.Add(layout); dialog.AcceptButton = close; dialog.CancelButton = close;
+        if (list.Items.Count > 0) list.SelectedIndex = 0;
+        dialog.ShowDialog(this);
     }
 
     private void ShowWindow() { Show(); WindowState = FormWindowState.Normal; Activate(); }
@@ -341,17 +475,27 @@ internal sealed class MainForm : Form
                 return;
             }
             var uploader = new UploadClient(_http, Endpoint);
+            var confirmedThisCycle = 0;
+            string? rejection = null;
             foreach (var pending in _queue.Pending())
             {
                 cycle.Token.ThrowIfCancellationRequested();
                 // A missing or mismatched receipt must leave the block on disk.
                 string code;
                 try { code = _queue.Read(pending); }
-                catch (InvalidDataException) { _queue.Reject(pending); continue; }
+                catch (InvalidDataException) { _queue.Reject(pending); rejection = "Prüfsumme ungültig."; continue; }
                 _status.Text = "Übertrage AFD-Exportblock…";
                 var result = await uploader.SendAsync(code, cycle.Token);
-                if (result.Outcome == UploadOutcome.Accepted) _queue.Acknowledge(pending);
-                else if (result.Outcome == UploadOutcome.Rejected) _queue.Reject(pending);
+                if (result.Outcome == UploadOutcome.Accepted)
+                {
+                    _queue.Acknowledge(pending, result.Receipt);
+                    confirmedThisCycle++;
+                }
+                else if (result.Outcome == UploadOutcome.Rejected)
+                {
+                    _queue.Reject(pending);
+                    rejection = result.Message;
+                }
                 else
                 {
                     _nextAttempt = DateTimeOffset.UtcNow + (result.RetryAfter ?? TimeSpan.FromMinutes(1));
@@ -359,7 +503,10 @@ internal sealed class MainForm : Form
                     return;
                 }
             }
-            if (_queue.RejectedCount > 0) _status.Text = "Einige Blöcke wurden abgelehnt und bleiben lokal erhalten.";
+            if (_queue.RejectedCount > 0) _status.Text = rejection is null
+                ? "Einige Blöcke wurden abgelehnt und bleiben lokal erhalten."
+                : $"Einige Blöcke abgelehnt: {rejection}";
+            else if (confirmedThisCycle > 0) _status.Text = $"Upload erfolgreich – {confirmedThisCycle} {(confirmedThisCycle == 1 ? "Exportblock" : "Exportblöcke")} bestätigt.";
             else if (found > 0) _status.Text = "Keine ausstehenden Exportblöcke.";
         }
         catch (OperationCanceledException) when (cycle.IsCancellationRequested)
@@ -413,8 +560,10 @@ internal sealed class MainForm : Form
             _pending.Text = _queue.PendingCount.ToString();
             _confirmed.Text = _queue.SentCount.ToString();
             _rejected.Text = _queue.RejectedCount.ToString();
-            _last.Text = $"Letzter bestätigter Upload: {_queue.LastReceipt?.ToLocalTime().ToString("g") ?? "–"}";
+            var latest = _queue.ConfirmedUploads(1).FirstOrDefault();
+            _last.Text = $"Letzter bestätigter Upload: {latest?.ConfirmedAt.ToLocalTime().ToString("g") ?? "–"}";
+            RefreshReceipt(latest);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _pending.Text = _confirmed.Text = _rejected.Text = "–"; _last.Text = "Warteschlange derzeit nicht verfügbar."; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { _pending.Text = _confirmed.Text = _rejected.Text = "–"; _last.Text = "Warteschlange derzeit nicht verfügbar."; RefreshReceipt(null); }
     }
 }
