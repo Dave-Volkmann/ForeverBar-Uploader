@@ -16,6 +16,7 @@ IDENTITY_TRANSFORM = "urn:schemas-microsoft-com:HashTransforms.Identity"
 ALGORITHMS = {
     "http://www.w3.org/2000/09/xmldsig#sha1": "sha1",
     "http://www.w3.org/2001/04/xmlenc#sha256": "sha256",
+    "http://www.w3.org/2000/09/xmldsig#sha256": "sha256",  # MSBuild ClickOnce spelling
     "http://www.w3.org/2001/04/xmlenc#sha512": "sha512",
     "http://www.w3.org/2001/04/xmldsig-more#sha384": "sha384",
 }
@@ -49,7 +50,7 @@ def digest_parts(node, path):
     transform = unique(direct(transforms, "Transform"), "Transform")
     require(transform.getAttribute("Algorithm") == IDENTITY_TRANSFORM, "Unexpected manifest hash transform")
     method = unique(direct(hash_node, "DigestMethod"), "DigestMethod").getAttribute("Algorithm")
-    require(method in ALGORITHMS, "Unknown manifest digest algorithm")
+    require(method in ALGORITHMS, f"Unknown manifest digest algorithm: {method}")
     expected = base64.b64encode(hashlib.new(ALGORITHMS[method], path.read_bytes()).digest()).decode()
     return unique(direct(hash_node, "DigestValue"), "DigestValue"), expected
 
@@ -80,7 +81,14 @@ def refresh_manifest(path, app=None):
             signed = minidom.parse(str(target))
             identity = unique(direct(signed.documentElement, "assemblyIdentity"), "application identity")
             original = unique(direct(ref, "assemblyIdentity"), "dependency identity")
-            ref.replaceChild(document.importNode(identity, True), original)
+            # Root application identity belongs to asm.v1, while its dependency
+            # identity in the deployment manifest belongs to asm.v2. Keep the
+            # reference element/namespace and only update the signing token.
+            for attr in ("name", "version", "language", "processorArchitecture", "type"):
+                require(original.getAttribute(attr) == identity.getAttribute(attr), f"Application identity changed: {attr}")
+            token = identity.getAttribute("publicKeyToken")
+            require(re.fullmatch(r"[0-9a-fA-F]{16}", token) and token != "0000000000000000", "Application identity has no signing token")
+            original.setAttribute("publicKeyToken", token)
         value, expected = digest_parts(ref, target)
         for child in list(value.childNodes):
             value.removeChild(child)

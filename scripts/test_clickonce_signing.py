@@ -39,7 +39,7 @@ class SigningTests(unittest.TestCase):
         payload = self.root / "file.dll.deploy"
         payload.write_bytes(b"signed")
         path = self.root / "test.manifest"
-        path.write_text('''<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><file name="file.dll" size="1"><hash><Transforms><Transform Algorithm="urn:schemas-microsoft-com:HashTransforms.Identity"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"/><DigestValue>old</DigestValue></hash></file></assembly>''')
+        path.write_text('''<assembly xmlns="urn:schemas-microsoft-com:asm.v1"><file name="file.dll" size="1"><hash><Transforms><Transform Algorithm="urn:schemas-microsoft-com:HashTransforms.Identity"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha256"/><DigestValue>old</DigestValue></hash></file></assembly>''')
         refresh_manifest(path)
         doc = minidom.parse(str(path))
         (ref, target), = manifest_refs(doc, self.root, True)
@@ -47,6 +47,16 @@ class SigningTests(unittest.TestCase):
         self.assertEqual(value.firstChild.nodeValue, base64.b64encode(hashlib.sha256(b"signed").digest()).decode())
         self.assertEqual(value.firstChild.nodeValue, expected)
         self.assertEqual(ref.getAttribute("size"), "6")
+
+    def test_signed_app_dependency_preserves_reference_namespace(self):
+        app = self.root / "app.manifest"
+        app.write_text('<asmv1:assembly xmlns:asmv1="urn:schemas-microsoft-com:asm.v1"><asmv1:assemblyIdentity name="Uploader.exe" version="1.2.0.0" publicKeyToken="1234567890abcdef"/></asmv1:assembly>')
+        deployment = self.root / "app.application"
+        deployment.write_text('<assembly xmlns="urn:schemas-microsoft-com:asm.v2"><dependency><dependentAssembly codebase="app.manifest" size="1"><assemblyIdentity name="Uploader.exe" version="1.2.0.0" publicKeyToken="0000000000000000"/><hash><Transforms><Transform Algorithm="urn:schemas-microsoft-com:HashTransforms.Identity"/></Transforms><DigestMethod Algorithm="http://www.w3.org/2000/09/xmldsig#sha256"/><DigestValue>old</DigestValue></hash></dependentAssembly></dependency></assembly>')
+        refresh_manifest(deployment, app)
+        doc = minidom.parse(str(deployment))
+        identity = doc.getElementsByTagNameNS("urn:schemas-microsoft-com:asm.v2", "assemblyIdentity")[0]
+        self.assertEqual(identity.getAttribute("publicKeyToken"), "1234567890abcdef")
 
     def test_zip_path_safety(self):
         for i, name in enumerate(("../bad", "C:/bad", "/bad", r"folder\bad", "dir/../bad")):
