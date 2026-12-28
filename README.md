@@ -4,7 +4,7 @@ ForeverBar Uploader is a free, open-source Windows desktop application that auto
 
 It is built in C# with .NET 10 and Windows Forms. The uploader detects compatible World of Warcraft installations, processes the addon's existing AFD export blocks and displays server-confirmed import results. Uploading is strictly opt-in.
 
-**Latest published version:** 1.1.0 (unsigned portable prerelease). Version 1.2.0 prepares a ClickOnce installer and automatic program update checks at startup. The Setup-only release and HTTPS deployment workflow is prepared; public signed installers and live updates remain disabled until SignPath and server configuration are complete.
+**Latest published version:** 1.1.0 (unsigned portable prerelease). Version 1.2.0 prepares a ClickOnce installer and automatic program update checks at startup. The Setup-only release and HTTPS deployment workflow is prepared; public signed installers and live updates remain disabled until Certum and server configuration are complete.
 
 [MIT License](LICENSE) · [Privacy Policy](PRIVACY.md) · [Code Signing Policy](CODE_SIGNING.md) · [Releases](https://github.com/Dave-Volkmann/ForeverBar-Uploader/releases)
 
@@ -14,14 +14,15 @@ It is built in C# with .NET 10 and Windows Forms. The uploader detects compatibl
 - Optional background uploads and Windows startup.
 - Server-confirmed upload status, import statistics and a local upload history.
 - Local queue with automatic retries for temporary network failures.
-- Safe, receipt-based cleanup of confirmed addon data on the next full game startup.
+- Safe, receipt-based cleanup only after WoW has fully exited and the final upload is confirmed. Uploads after /reload remain available.
+- Current application version displayed in the lower-right corner.
 - ForeverBar branding and a Windows notification-area icon.
 
 ## Getting started
 
 ### Windows installation (planned)
 
-After SignPath approval, new public releases will contain only `ForeverBar-Uploader-Setup.exe`. The installer retrieves the signed files from [Azeroth Forever](https://azeroth-forever.net/) and checks for updates before every application start. The public installer is not available yet.
+After Certum issuance and verification, new public releases will contain only `ForeverBar-Uploader-Setup.exe`. The installer retrieves the signed files from [Azeroth Forever](https://azeroth-forever.net/) and checks for updates before every application start. The public installer is not available yet.
 
 ### Portable Windows build (legacy version)
 
@@ -42,7 +43,7 @@ Requirements: Visual Studio 2026 or another compatible version with the .NET des
 2. Enable voluntary data collection in the ForeverBar addon, then separately allow automatic uploads in the uploader.
 3. After a normal logout or `/reload`, the addon writes its export to disk. The uploader checks for new data every 30 seconds, including when minimized to the notification area.
 
-The website must provide API v1 at `https://azeroth-forever.net/api/foreverbar/v1/upload` and the existing import permission for the intended users. The uploader sends one pre-generated AFD code per POST request (AFD2, or AFD1 if client compression is unavailable). It neither decodes AFD nor executes Lua, and it does not transmit complete SavedVariables files or WoW account or character names. It does not modify the game client or SavedVariables; only the local addon receipt file described below may be updated.
+The website must provide API v1 at `https://azeroth-forever.net/api/foreverbar/v1/upload` and the existing import permission for the intended users. The uploader sends one pre-generated AFD code per POST request (AFD2, or AFD1 if client compression is unavailable). It neither decodes AFD nor executes Lua, and it does not transmit complete SavedVariables files or WoW account or character names. It does not modify the game client. With the compatible addon, it may locally remove confirmed collector data from the dedicated ForeverBar SavedVariables file, only after the game is fully closed.
 
 ## Installation detection
 
@@ -62,15 +63,11 @@ The upload history contains the last 100 local confirmations, including timestam
 
 ## Automatic addon data cleanup
 
-With ForeverBar 1.6.9 (including the cleanup feature) and Uploader 1.1.0, confirmed collections are cleaned up automatically on the next full WoW startup. The uploader reads only additional local batch IDs and unchanged AFD export blocks.
+With ForeverBar **1.6.11** and Uploader **1.2.0**, uploads remain available after logout, game exit and `/reload`. The addon's last successful complete export authorizes cleanup in its own SavedVariables file. Failed or disabled exports revoke that authorization; older addon versions remain upload-compatible but are not cleaned by this uploader.
 
-Once all blocks belonging to a build/language export have been acknowledged by the server, the uploader writes a small local receipt to the addon-provided file:
+The uploader waits until no recognized WoW process is running. It rereads the final `WTF/Account/<account>/SavedVariables/ForeverBar.lua` file, checks the addon authorization, both manifests and exact server-confirmed AFD hashes for **every** block of that account's final snapshot. New saves, ambiguous metadata, rejected blocks, an unavailable process check or a running game defer cleanup. It does not execute Lua or decode AFD blocks.
 
-`Interface/AddOns/ForeverBar/ForeverBarUploadReceipts.lua`
-
-The uploader never modifies SavedVariables or raw collector data externally. The addon deletes only a stored collection that exactly matches the acknowledged snapshot. If new or changed observations have appeared, receipt information is missing or an error occurs, the collection is retained in full and the next export is checked again.
-
-Older addon versions remain compatible with uploads, but without automatic cleanup. The receipt contains only randomly generated local IDs, not AFD data, account names or credentials.
+Only the confirmed collection entries and their transport metadata are removed. Other variables, settings, profiles and unexported collections remain intact. The replacement is atomic and creates one local recovery backup (`ForeverBar.lua.uploader-backup`) beside the file; the backup contains the prior SavedVariables and can be removed manually after successful verification. The game retains its own backups independently. No startup recompression or receipt-bridge write is needed. If WoW is restarted too quickly or the uploader is not running, cleanup is retried when the game is next closed and the uploader is enabled.
 
 ## Tests
 
@@ -88,11 +85,11 @@ GitHub Actions builds and tests an **unsigned Windows x64 development candidate*
 ### Prepare a ClickOnce release
 
 1. Update the version in `Directory.Build.props` and the English and German sections of `CHANGELOG.md` before merging to `main`.
-2. Run **Release-Entwurf vorbereiten (ClickOnce)** on `main` in [GitHub Actions](https://github.com/Dave-Volkmann/ForeverBar-Uploader/actions). Unchecked `deploy_signed` builds an unsigned, clean webserver artifact only.
-3. After SignPath approval, configure the protected signing and deployment environments and complete the Windows acceptance tests in [ClickOnce deployment](docs/CLICKONCE.md). Enable `deploy_signed` for the intentional live deployment. Only verified signed files are uploaded to the webserver. The new manifest is activated last.
+2. Run **Release-Entwurf vorbereiten (ClickOnce)** on `main` in [GitHub Actions](https://github.com/Dave-Volkmann/ForeverBar-Uploader/actions). This builds an unsigned, clean webserver artifact only.
+3. After Certum issuance, configure the protected signing/deployment environments and complete the Windows acceptance tests in [ClickOnce deployment](docs/CLICKONCE.md). Sign the exact CI artifact via authenticated SimplySign Desktop and submit it using [Certum setup](docs/CERTUM_SETUP.md). Only verified signed files are uploaded to the webserver. The new manifest is activated last.
 4. Review the GitHub release draft after a successful deployment. Its sole uploaded release asset is `ForeverBar-Uploader-Setup.exe`; the SHA-256 is in the bilingual description. Click **Publish release** only after successful installation testing. Existing releases/tags are never overwritten.
 
-Portable ZIP releases before 1.2.0 remain available as legacy releases. The portable verification build is retained internally; it is no longer the public release workflow. The local Visual Studio profile retains a reserved placeholder URL by default; CI and the release workflow use the stable production HTTPS location, but previews are not installable public releases. See [SignPath setup](docs/SIGNPATH_SETUP.md). Do not disable Windows security protections.
+Portable ZIP releases before 1.2.0 remain available as legacy releases. The portable verification build is retained internally; it is no longer the public release workflow. The local Visual Studio profile retains a reserved placeholder URL by default; CI and the release workflow use the stable production HTTPS location, but previews are not installable public releases. See [Certum setup](docs/CERTUM_SETUP.md). Do not disable Windows security protections.
 
 ## Uninstallation
 
@@ -108,4 +105,4 @@ This repository is licensed under the [MIT License](LICENSE). It covers the uplo
 
 ## Code signing policy
 
-See the [Code Signing Policy](CODE_SIGNING.md) and [Privacy Policy](PRIVACY.md). SignPath Foundation integration is being prepared. No approval or signed release is claimed until actually available.
+See the [Code Signing Policy](CODE_SIGNING.md) and [Privacy Policy](PRIVACY.md). Certum Cloud Code Signing integration is being prepared. No issued certificate or signed release is claimed until verified.

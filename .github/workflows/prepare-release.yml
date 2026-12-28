@@ -2,12 +2,6 @@ name: Release-Entwurf vorbereiten (ClickOnce)
 
 on:
   workflow_dispatch:
-    inputs:
-      deploy_signed:
-        description: 'SignPath-Signierung, Live-Deployment und Release-Entwurf (nach Freigabe)'
-        type: boolean
-        default: false
-
 permissions:
   contents: read
 
@@ -44,8 +38,10 @@ jobs:
           ./scripts/build_clickonce.ps1 -OutputDirectory (Join-Path $env:RUNNER_TEMP 'clickonce-build') -InstallUrl $env:CLICKONCE_URL
           python scripts/stage_clickonce.py (Join-Path $env:RUNNER_TEMP 'clickonce-build') (Join-Path $env:RUNNER_TEMP 'clickonce-web') "$version.0" $env:CLICKONCE_URL
           if ($LASTEXITCODE -ne 0) { throw 'Staging failed' }
+          python scripts/clickonce_signing.py hashes (Join-Path $env:RUNNER_TEMP 'clickonce-web') "$version.0" $env:CLICKONCE_URL
+          if ($LASTEXITCODE -ne 0) { throw 'Manifest hash validation failed' }
           "version=$version" >> $env:GITHUB_OUTPUT
-      - name: Upload precise unsigned web candidate for SignPath
+      - name: Upload precise unsigned web candidate for Certum
         id: artifact
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -54,127 +50,6 @@ jobs:
           if-no-files-found: error
           retention-days: 30
       - name: Preview summary
-        if: "!inputs.deploy_signed"
         shell: pwsh
         run: |
-          'Unsigned development artifact only. No signing, website changes, or GitHub release. Enable deploy_signed only after SignPath and server configuration.' >> $env:GITHUB_STEP_SUMMARY
-
-  sign:
-    if: github.ref == 'refs/heads/main' && inputs.deploy_signed
-    needs: build
-    environment: clickonce-signing
-    runs-on: windows-latest
-    timeout-minutes: 70
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Require explicit SignPath activation and approved configuration
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-          SIGNING_ENABLED: ${{ vars.CLICKONCE_SIGNING_ENABLED }}
-          SIGNPATH_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          SIGNPATH_POLICY: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          SIGNPATH_ARTIFACT: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
-          CERT: ${{ vars.CLICKONCE_CERT_THUMBPRINT }}
-          SIGNPATH_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ($env:SIGNING_ENABLED -ne 'true') { throw 'SignPath is not activated for production ClickOnce releases.' }
-          foreach ($name in 'SIGNPATH_ORG','SIGNPATH_PROJECT','SIGNPATH_POLICY','SIGNPATH_ARTIFACT','CERT','SIGNPATH_TOKEN') {
-            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing $name in clickonce-signing environment." }
-          }
-          if ($env:CERT.Replace(' ', '') -notmatch '^[0-9A-Fa-f]{40}$') { throw 'Invalid certificate thumbprint.' }
-          $main = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
-          if ($LASTEXITCODE -ne 0 -or $main -ne $env:GITHUB_SHA) { throw 'main changed; start a new run.' }
-      - name: Submit the exact build artifact for manual SignPath approval
-        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
-          github-artifact-id: ${{ needs.build.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 3600
-          output-artifact-directory: ${{ runner.temp }}/clickonce-signed
-      - name: Verify the actual signed bytes, certificate, manifests and timestamps
-        shell: pwsh
-        env:
-          VERSION: ${{ needs.build.outputs.version }}
-          CERT: ${{ vars.CLICKONCE_CERT_THUMBPRINT }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          ./scripts/verify_signed_clickonce.ps1 -Directory (Join-Path $env:RUNNER_TEMP 'clickonce-signed') -Version "$env:VERSION.0" -InstallUrl $env:CLICKONCE_URL -CertificateThumbprint $env:CERT
-          python scripts/stage_clickonce.py (Join-Path $env:RUNNER_TEMP 'clickonce-signed') (Join-Path $env:RUNNER_TEMP 'clickonce-signed-web') "$env:VERSION.0" $env:CLICKONCE_URL
-          if ($LASTEXITCODE -ne 0) { throw 'Signed staging failed' }
-      - name: Upload verified signed web files
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: ClickOnce-Webserver-signed-v${{ needs.build.outputs.version }}
-          path: ${{ runner.temp }}/clickonce-signed-web
-          if-no-files-found: error
-          retention-days: 30
-
-  deploy-and-draft:
-    if: github.ref == 'refs/heads/main' && inputs.deploy_signed
-    needs: [build, sign]
-    environment: clickonce-production
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-      actions: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-        with:
-          persist-credentials: false
-      - name: Download verified signed artifact from this run only
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
-        with:
-          name: ClickOnce-Webserver-signed-v${{ needs.build.outputs.version }}
-          path: signed-web
-      - name: Verify source and release availability before changing the server
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          set -euo pipefail
-          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
-          tag="v$VERSION"
-          releases="$(gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -r --arg tag "$tag" '.[][] | select(.tag_name == $tag) | .id')"
-          tags="$(gh api --paginate "repos/$GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name')"
-          if [[ -n "$releases" ]] || grep -Fxq "$tag" <<< "$tags"; then
-            echo "::error::Release or tag already exists; no files deployed."
-            exit 1
-          fi
-          python3 scripts/verify_clickonce.py signed-web "$VERSION.0" "$CLICKONCE_URL"
-          python3 scripts/clickonce_release.py notes signed-web "$VERSION" "$GITHUB_SHA" "$GITHUB_RUN_ID" release-notes.md
-      - name: Deploy signed installation and update files to STRATO
-        shell: bash
-        env:
-          STRATO_HOST: ${{ secrets.STRATO_HOST }}
-          STRATO_USER: ${{ vars.STRATO_USER }}
-          STRATO_SSH_KEY: ${{ secrets.STRATO_SSH_KEY }}
-          STRATO_KNOWN_HOSTS: ${{ secrets.STRATO_KNOWN_HOSTS }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: bash scripts/deploy_clickonce.sh signed-web "$VERSION"
-      - name: Create reviewable draft with only the signed setup EXE
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
-        run: |
-          set -euo pipefail
-          cp signed-web/setup.exe ForeverBar-Uploader-Setup.exe
-          url="$(gh release create "v$VERSION" ForeverBar-Uploader-Setup.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "ForeverBar Uploader $VERSION" --notes-file release-notes.md)"
-          printf '## Signed ClickOnce deployment is live\n\n[Review and publish the Setup-only draft](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+          'Unsigned build only. Sign this exact run locally with scripts/prepare_certum_release.ps1, then submit it for verified deployment. No website changes or release.' >> $env:GITHUB_STEP_SUMMARY

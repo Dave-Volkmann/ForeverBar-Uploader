@@ -18,25 +18,9 @@ The profile prepares setup.exe, the deployment manifest, and the complete Applic
 
 ## Release workflow on GitHub Actions
 
-Run **Release-Entwurf vorbereiten (ClickOnce)** on `main`. Leave `deploy_signed` unchecked to build and verify the clean unsigned preview. This does not sign, change the server or create a release. The internal artifact contains only `setup.exe`, `ForeverBar.Uploader.application` and the manifest-referenced application files in the versioned folder. After configuration and tests, explicitly enable `deploy_signed` for the protected production pipeline.
+Follow [Certum setup](CERTUM_SETUP.md) for signing. The workflow **Release-Entwurf vorbereiten (ClickOnce)** on `main` only builds/tests the exact unsigned web candidate; it never deploys. After authenticating to SimplySign Desktop, the repository owner signs that artifact locally and submits the signed ZIP to a temporary unpublished staging draft. The second workflow, **Signierten Certum-Release vorbereiten**, validates the approved certificate, signatures, timestamps, manifest hashes and the exact build content. It refuses unauthorized, unsigned, modified or stale builds. Never publish the staging draft.
 
-### One-time configuration after SignPath approval
-
-Create GitHub repository **Settings → Environments** entries `clickonce-signing` and `clickonce-production`. Restrict both to `main`, require owner review where supported, and restrict credentials to the dedicated jobs. Never use secrets from PRs/forks. GitHub secrets are repository/environment scoped; the website repository's STRATO secrets are not automatically available here.
-
-**clickonce-signing**
-
-| Type | Name | Value |
-|---|---|---|
-| Secret | SIGNPATH_API_TOKEN | API token with submitter access only |
-| Variable | SIGNPATH_ORGANIZATION_ID | Approved organization ID |
-| Variable | SIGNPATH_PROJECT_SLUG | Approved project |
-| Variable | SIGNPATH_SIGNING_POLICY_SLUG | Approved release policy with manual approval |
-| Variable | SIGNPATH_ARTIFACT_CONFIGURATION_SLUG | Validated ClickOnce artifact configuration |
-| Variable | CLICKONCE_CERT_THUMBPRINT | SHA-1 thumbprint of the approved signing certificate (40 hexadecimal characters) |
-| Variable | CLICKONCE_SIGNING_ENABLED | `true` only after successful SignPath onboarding and test signing, policy update and acceptance testing |
-
-Use the official SignPath GitHub integration; submit this run's exact unsigned web artifact. Work with SignPath to configure Authenticode signing of the setup EXE and first-party application files **before** ClickOnce manifest finalization/signing. The approved artifact configuration must preserve relative paths and update manifest hashes. Do not sign third-party binaries with the project's certificate. The exact SignPath configuration and signed output must be validated on the actual service before enabling this gate. The workflow verifies the approved certificate and timestamps on first-party binaries/setup, and both manifest signatures using the installed Windows SDK verifier.
+Create the protected `clickonce-signing` and `clickonce-production` environments as described in [Certum setup](CERTUM_SETUP.md). Restrict them to main and require owner review where supported. The production environment retains these deployment credentials:
 
 **clickonce-production**
 
@@ -51,12 +35,12 @@ Configure a dedicated SSH key with the minimum permissions supported by the host
 
 ### Production flow
 
-1. A manual main-only run builds, tests, stages and submits the exact unsigned artifact to SignPath. It waits for the owner's manual approval and verifies the returned signed bytes.
-2. With the production environment approved, the deployment checks the existing server version and refuses overwrites/downgrades. It uploads only the new version directory, verifies every referenced payload over HTTPS (MIME and SHA-256), then activates setup.exe and the root deployment manifest last. If the final HTTP verification fails, the workflow restores the previous entry files and keeps the new versioned payload for inspection.
-3. Only after successful live verification does GitHub create a draft with **ForeverBar-Uploader-Setup.exe** as the sole uploaded release asset and its checksum in the English/German notes. GitHub's automatic source archives remain. Clients may see the new version as soon as the production manifest is activated, even while the draft is unpublished; approve the production environment only when ready.
-4. Confirm the release tag targets the exact built commit, test installation and publish the draft manually. The website can link directly to `https://azeroth-forever.net/clickonce/foreverbar-uploader/setup.exe` after verification.
+1. Build on main, sign locally, and submit the signed files according to [Certum setup](CERTUM_SETUP.md). No signing private key or MFA token is stored in GitHub.
+2. With the production environment approved, deployment checks the existing server version and refuses overwrites/downgrades. It uploads only the new version directory, verifies every referenced payload over HTTPS (MIME and SHA-256), then activates setup.exe and the root deployment manifest last. If final HTTP verification fails, the workflow restores the previous entry files and keeps the new versioned payload for inspection.
+3. Only after successful live verification does GitHub create a draft with **ForeverBar-Uploader-Setup.exe** as the sole uploaded release asset and its checksum in English/German notes. The workflow removes the temporary unpublished staging draft, not a published release. GitHub's automatic source archives remain. Clients may see the update as soon as the production manifest is activated, even while the draft is unpublished; approve the production environment only when ready.
+4. Confirm the release tag targets the exact built commit, test installation and publish the final draft manually. The website can link directly to `https://azeroth-forever.net/clickonce/foreverbar-uploader/setup.exe` after verification.
 
-Never edit signed manifests or files. If a failure leaves an unused version directory, inspect it; do not overwrite or delete it automatically. If deployment succeeds but draft creation fails, use the same verified signed artifact and commit to create the missing draft after confirming HTTPS checks, or choose a new version. Do not sign and overwrite the same version. Both signing and deployment require configuration which is not yet available; the initial production run has not been tested.
+Never edit signed manifests or files. If a failure leaves an unused version directory, inspect it; do not overwrite or delete it automatically. If deployment succeeds but draft creation fails, use the same verified signed artifact and commit to create the missing draft after confirming HTTPS checks, or choose a new version. Do not sign and overwrite the same version. Real Certum signing and hosting have not yet been tested.
 
 ## Windows acceptance tests (pending signing and hosting)
 

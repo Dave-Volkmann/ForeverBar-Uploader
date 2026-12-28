@@ -5,6 +5,33 @@ namespace ForeverBar.Uploader;
 
 internal static class WindowsInstallationHints
 {
+    // Conservative global process guard: do not clean any account while a
+    // supported game client might be running. Do not query privileged modules
+    // or assume that a missing window means the process has exited.
+    public static bool WowStopped()
+    {
+        try
+        {
+            var processes = Process.GetProcesses();
+            try
+            {
+                foreach (var process in processes)
+                {
+                    string name;
+                    try { name = process.ProcessName; }
+                    catch (InvalidOperationException) { continue; } // Process already exited.
+                    if (name.StartsWith("Wow", StringComparison.OrdinalIgnoreCase) ||
+                        name.StartsWith("World of Warcraft", StringComparison.OrdinalIgnoreCase)) return false;
+                }
+                return true;
+            }
+            finally { foreach (var process in processes) process.Dispose(); }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or UnauthorizedAccessException or
+            InvalidOperationException or NotSupportedException)
+        { return false; }
+    }
+
     public static IReadOnlyList<string> LocalRoots()
     {
         var roots = new List<string>();
