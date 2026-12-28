@@ -14,7 +14,8 @@ It is built in C# with .NET 10 and Windows Forms. The uploader detects compatibl
 - Optional background uploads and Windows startup.
 - Server-confirmed upload status, import statistics and a local upload history.
 - Local queue with automatic retries for temporary network failures.
-- Safe, receipt-based cleanup of confirmed addon data on the next full game startup.
+- Safe, receipt-based cleanup only after WoW has fully exited and the final upload is confirmed. Uploads after /reload remain available.
+- Current application version displayed in the lower-right corner.
 - ForeverBar branding and a Windows notification-area icon.
 
 ## Getting started
@@ -42,7 +43,7 @@ Requirements: Visual Studio 2026 or another compatible version with the .NET des
 2. Enable voluntary data collection in the ForeverBar addon, then separately allow automatic uploads in the uploader.
 3. After a normal logout or `/reload`, the addon writes its export to disk. The uploader checks for new data every 30 seconds, including when minimized to the notification area.
 
-The website must provide API v1 at `https://azeroth-forever.net/api/foreverbar/v1/upload` and the existing import permission for the intended users. The uploader sends one pre-generated AFD code per POST request (AFD2, or AFD1 if client compression is unavailable). It neither decodes AFD nor executes Lua, and it does not transmit complete SavedVariables files or WoW account or character names. It does not modify the game client or SavedVariables; only the local addon receipt file described below may be updated.
+The website must provide API v1 at `https://azeroth-forever.net/api/foreverbar/v1/upload` and the existing import permission for the intended users. The uploader sends one pre-generated AFD code per POST request (AFD2, or AFD1 if client compression is unavailable). It neither decodes AFD nor executes Lua, and it does not transmit complete SavedVariables files or WoW account or character names. It does not modify the game client. With the compatible addon, it may locally remove confirmed collector data from the dedicated ForeverBar SavedVariables file, only after the game is fully closed.
 
 ## Installation detection
 
@@ -62,15 +63,11 @@ The upload history contains the last 100 local confirmations, including timestam
 
 ## Automatic addon data cleanup
 
-With ForeverBar 1.6.9 (including the cleanup feature) and Uploader 1.1.0, confirmed collections are cleaned up automatically on the next full WoW startup. The uploader reads only additional local batch IDs and unchanged AFD export blocks.
+With ForeverBar **1.6.11** and Uploader **1.2.0**, uploads remain available after logout, game exit and `/reload`. The addon's last successful complete export authorizes cleanup in its own SavedVariables file. Failed or disabled exports revoke that authorization; older addon versions remain upload-compatible but are not cleaned by this uploader.
 
-Once all blocks belonging to a build/language export have been acknowledged by the server, the uploader writes a small local receipt to the addon-provided file:
+The uploader waits until no recognized WoW process is running. It rereads the final `WTF/Account/<account>/SavedVariables/ForeverBar.lua` file, checks the addon authorization, both manifests and exact server-confirmed AFD hashes for **every** block of that account's final snapshot. New saves, ambiguous metadata, rejected blocks, an unavailable process check or a running game defer cleanup. It does not execute Lua or decode AFD blocks.
 
-`Interface/AddOns/ForeverBar/ForeverBarUploadReceipts.lua`
-
-The uploader never modifies SavedVariables or raw collector data externally. The addon deletes only a stored collection that exactly matches the acknowledged snapshot. If new or changed observations have appeared, receipt information is missing or an error occurs, the collection is retained in full and the next export is checked again.
-
-Older addon versions remain compatible with uploads, but without automatic cleanup. The receipt contains only randomly generated local IDs, not AFD data, account names or credentials.
+Only the confirmed collection entries and their transport metadata are removed. Other variables, settings, profiles and unexported collections remain intact. The replacement is atomic and creates one local recovery backup (`ForeverBar.lua.uploader-backup`) beside the file; the backup contains the prior SavedVariables and can be removed manually after successful verification. The game retains its own backups independently. No startup recompression or receipt-bridge write is needed. If WoW is restarted too quickly or the uploader is not running, cleanup is retried when the game is next closed and the uploader is enabled.
 
 ## Tests
 

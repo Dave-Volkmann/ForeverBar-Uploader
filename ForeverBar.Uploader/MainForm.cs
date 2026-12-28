@@ -1,5 +1,6 @@
 using ForeverBar.Uploader.Core;
 using Microsoft.Win32;
+using System.Reflection;
 
 namespace ForeverBar.Uploader;
 
@@ -19,7 +20,7 @@ internal sealed class MainForm : Form
     private readonly Label _confirmed = UploaderTheme.Label("0", UploaderTheme.Green, 18, FontStyle.Bold);
     private readonly Label _rejected = UploaderTheme.Label("0", UploaderTheme.Amber, 18, FontStyle.Bold);
     private readonly Label _last = UploaderTheme.Label("", UploaderTheme.Muted, 9);
-    private readonly Label _cleanupNote = UploaderTheme.Label("Daten werden nach Ausloggen, Spielende oder /reload verfügbar.", UploaderTheme.Muted, 9);
+    private readonly Label _cleanupNote = UploaderTheme.Label("Upload nach /reload; Bereinigung erst nach Spielende.", UploaderTheme.Muted, 9);
     private readonly Label _receiptState = UploaderTheme.Label("", UploaderTheme.Green, 10, FontStyle.Bold);
     private readonly Label _submittedLeft = UploaderTheme.Label("", UploaderTheme.Bright);
     private readonly Label _submittedRight = UploaderTheme.Label("", UploaderTheme.Bright);
@@ -32,11 +33,12 @@ internal sealed class MainForm : Form
     private readonly HttpClient _http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
         { Timeout = TimeSpan.FromMinutes(2) };
     private readonly ExportQueue _queue = new(Path.Combine(Settings.DataDirectory, "outbox"));
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Modified, long Length, IReadOnlyList<SavedUploadBatch> Batches)> _seen = new(StringComparer.OrdinalIgnoreCase);
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, (DateTime Modified, long Length)> _seen = new(StringComparer.OrdinalIgnoreCase);
     private Settings _settings = Settings.Load();
     private CancellationTokenSource? _cycle, _discovery;
     private DateTimeOffset _nextAttempt;
     private bool _closing, _initializing = true;
+    private bool? _wasWowStopped;
 
     public MainForm()
     {
@@ -198,7 +200,19 @@ internal sealed class MainForm : Form
         t.Controls.Add(actions, 0, 4);
         _cleanupNote.AutoSize = false; _cleanupNote.Dock = DockStyle.Fill;
         _cleanupNote.TextAlign = ContentAlignment.MiddleLeft;
-        t.Controls.Add(_cleanupNote, 0, 5);
+        var footer = UploaderTheme.Table(2, UploaderTheme.Background);
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+        var assembly = typeof(MainForm).Assembly;
+        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? assembly.GetName().Version?.ToString(3) ?? "unbekannt";
+        var versionLabel = UploaderTheme.Label($"v{version}", UploaderTheme.Muted, 9);
+        versionLabel.AccessibleName = $"Programmversion {version}";
+        versionLabel.Anchor = AnchorStyles.Bottom | AnchorStyles.Right;
+        versionLabel.TextAlign = ContentAlignment.BottomRight;
+        footer.Controls.Add(_cleanupNote, 0, 0);
+        footer.Controls.Add(versionLabel, 1, 0);
+        t.Controls.Add(footer, 0, 5);
         Controls.Add(t);
     }
 
@@ -420,9 +434,10 @@ internal sealed class MainForm : Form
     private const string PrivacyNotice =
         "Bei aktivierter Automatik werden ausschließlich die vom ForeverBar-Addon bereitgestellten AFD-Exportblöcke " +
         "über HTTPS an azeroth-forever.net übertragen. Der Server erhält dabei auch technisch notwendige Verbindungsdaten (z. B. die IP-Adresse).\n\n" +
-        "Einstellungen, Warteschlange und Importbestätigungen bleiben lokal gespeichert. Nach vollständiger Bestätigung kann " +
-        "eine Bestätigungsdatei im Addon-Ordner aktualisiert werden. Das Addon bereinigt beim nächsten vollständigen WoW-Start " +
-        "nur unveränderte, vollständig bestätigte Sammlungen. SavedVariables werden nicht durch den Uploader umgeschrieben.\n\n" +
+        "Einstellungen, Warteschlange und Importbestätigungen bleiben lokal gespeichert. Bei kompatiblem Addon wird nach " +
+        "vollständigem Spielende und bestätigtem Upload aller Teile der finalen Sammlung ausschließlich deren Bereich in " +
+        "ForeverBar.lua bereinigt; eine lokale Sicherung (.uploader-backup) bleibt erhalten. Während WoW läuft, werden keine " +
+        "SavedVariables geändert. Sonstige Einstellungen und unbestätigte Daten bleiben erhalten.\n\n" +
         "Die Automatik ist freiwillig und kann jederzeit deaktiviert werden. Eine installierte ClickOnce-Version prüft vor dem Start " +
         "am HTTPS-Installationsort auf Programmupdates; dabei werden keine AFD-Daten übertragen. Weitere Informationen: PRIVACY.md im öffentlichen " +
         "ForeverBar-Uploader-Repository und die Datenschutzerklärung auf azeroth-forever.net.";
@@ -538,12 +553,12 @@ internal sealed class MainForm : Form
         _cycle = cycle;
         _browse.Enabled = _search.Enabled = _sync.Enabled = _retry.Enabled = false;
         var path = _settings.WowPath;
-        (int Found, IReadOnlyDictionary<string, IReadOnlyList<SavedUploadBatch>> Batches)? scan = null;
+        IReadOnlyList<string>? scan = null;
         try
         {
             _status.Text = "Suche nach neuen Exportblöcken…";
             scan = await Task.Run(() => Collect(path, cycle.Token), cycle.Token);
-            var found = scan.Value.Found;
+            var found = scan.Count;
             cycle.Token.ThrowIfCancellationRequested();
             _status.Text = found == 0 ? "Noch keine ForeverBar-Speicherdatei gefunden." : "Suche abgeschlossen.";
             if (DateTimeOffset.UtcNow < _nextAttempt)
@@ -595,17 +610,18 @@ internal sealed class MainForm : Form
         }
         finally
         {
-            if (!_closing && _settings.Enabled && scan is { } collected)
+            if (!_closing && _settings.Enabled && !cycle.IsCancellationRequested && scan is { } collected)
             {
                 try
                 {
-                    var progress = await Task.Run(() => PublishReceipts(collected.Batches));
+                    var progress = await Task.Run(() => CleanupAfterExit(collected, cycle.Token), cycle.Token);
                     if (!_closing && _settings.Enabled)
                         _cleanupNote.Text = progress;
                 }
+                catch (OperationCanceledException) when (cycle.IsCancellationRequested) { }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
-                    if (!_closing) _cleanupNote.Text = "Bestätigte Addon-Daten: Bereinigungsbestätigung folgt beim nächsten Versuch.";
+                    if (!_closing) _cleanupNote.Text = "Bereinigung verschoben – Daten bleiben erhalten.";
                 }
             }
             _cycle = null;
@@ -617,10 +633,14 @@ internal sealed class MainForm : Form
         }
     }
 
-    private (int Found, IReadOnlyDictionary<string, IReadOnlyList<SavedUploadBatch>> Batches) Collect(string root, CancellationToken token)
+    private IReadOnlyList<string> Collect(string root, CancellationToken token)
     {
         var files = SavedExports.FindFiles(root);
-        var batches = new Dictionary<string, IReadOnlyList<SavedUploadBatch>>(StringComparer.OrdinalIgnoreCase);
+        // Force a fresh final scan on transition to a stopped game, even if a
+        // previous /reload produced an equal-sized file with a similar timestamp.
+        var stopped = WindowsInstallationHints.WowStopped();
+        if (stopped && _wasWowStopped != true) _seen.Clear();
+        _wasWowStopped = stopped;
         foreach (var file in files)
         {
             token.ThrowIfCancellationRequested();
@@ -629,10 +649,7 @@ internal sealed class MainForm : Form
                 var info = new FileInfo(file);
                 var stamp = (info.LastWriteTimeUtc, info.Length);
                 if (_seen.TryGetValue(file, out var previous) && previous.Modified == stamp.LastWriteTimeUtc && previous.Length == stamp.Length)
-                {
-                    batches[file] = previous.Batches;
                     continue;
-                }
                 // A recently written file will be examined on the next timer tick.
                 if (DateTime.UtcNow - stamp.LastWriteTimeUtc < TimeSpan.FromSeconds(2)) continue;
                 var transport = SavedExports.ReadTransport(file);
@@ -641,33 +658,38 @@ internal sealed class MainForm : Form
                     token.ThrowIfCancellationRequested();
                     _queue.Enqueue(code);
                 }
-                _seen[file] = (stamp.LastWriteTimeUtc, stamp.Length, transport.Batches);
-                batches[file] = transport.Batches;
+                _seen[file] = (stamp.LastWriteTimeUtc, stamp.Length);
             }
             catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.DecoderFallbackException)
             { /* Save in progress or unreadable file: do not mark as seen. */ }
         }
-        // Do not keep manifests from an account/installation that was no longer found.
+        // Do not keep stamps from an account/installation that was no longer found.
         foreach (var file in _seen.Keys)
             if (!files.Contains(file, StringComparer.OrdinalIgnoreCase)) _seen.TryRemove(file, out _);
-        return (files.Count, batches);
+        return files;
     }
 
-    private string PublishReceipts(IReadOnlyDictionary<string, IReadOnlyList<SavedUploadBatch>> snapshots)
+    private string CleanupAfterExit(IReadOnlyList<string> files, CancellationToken token)
     {
-        var confirmed = 0;
-        var unavailable = false;
-        foreach (var client in snapshots.Select(entry => (Bridge: ReceiptBridge.ForSavedFile(entry.Key), entry.Value))
-            .Where(entry => entry.Bridge is not null).GroupBy(entry => entry.Bridge!, StringComparer.OrdinalIgnoreCase))
+        if (!WindowsInstallationHints.WowStopped()) return "Upload nach /reload möglich – Bereinigung nach Spielende.";
+        var cleaned = 0;
+        var waiting = false;
+        var deferred = false;
+        foreach (var file in files)
         {
-            var ids = ReceiptBridge.ConfirmedIds(client.SelectMany(entry => entry.Value), _queue);
-            if (ids.Count == 0) continue;
-            if (ReceiptBridge.Publish(client.Key, ids)) confirmed += ids.Count;
-            else unavailable = true;
+            token.ThrowIfCancellationRequested();
+            var result = OfflineCleanup.TryClean(file, _queue, WindowsInstallationHints.WowStopped, token);
+            switch (result)
+            {
+                case CleanupResult.Cleaned: cleaned++; _seen.TryRemove(file, out _); break;
+                case CleanupResult.WaitingForUpload: waiting = true; _seen.TryRemove(file, out _); break;
+                case CleanupResult.Deferred: deferred = true; break;
+            }
         }
-        if (unavailable) return "Bereinigungsbestätigung noch nicht verfügbar – Daten bleiben erhalten.";
-        if (confirmed > 0) return "Bestätigte Addon-Daten werden beim nächsten vollständigen WoW-Start bereinigt.";
-        return "Daten werden nach Ausloggen, Spielende oder /reload verfügbar.";
+        if (deferred) return "Bereinigung verschoben – Daten bleiben erhalten.";
+        if (waiting) return "Bereinigung wartet auf den letzten bestätigten Upload.";
+        if (cleaned > 0) return "Bestätigte Addon-Daten wurden nach Spielende bereinigt.";
+        return "Upload nach /reload; Bereinigung erst nach Spielende.";
     }
 
     private void RefreshCounts()
